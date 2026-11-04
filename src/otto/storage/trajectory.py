@@ -126,8 +126,9 @@ class TrajectoryStore:
             )
         return d
 
-    def save_screenshot(self, run_id: str, step: int, data: bytes) -> str:
-        path = self.run_dir(run_id) / "screenshots" / f"step_{step:03d}.jpg"
+    def save_screenshot(self, run_id: str, step: int, data: bytes, *, suffix: str = "") -> str:
+        name = f"step_{step:03d}{'_' + suffix if suffix else ''}.jpg"
+        path = self.run_dir(run_id) / "screenshots" / name
         path.write_bytes(data)
         return str(path)
 

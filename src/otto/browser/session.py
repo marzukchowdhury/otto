@@ -304,10 +304,12 @@ class BrowserSession:
         self.last_observation = obs
         return obs
 
-    async def screenshot(self, *, marks: bool = False) -> bytes | None:
+    async def screenshot(self, *, marks: bool = False, hide_overlay: bool = False) -> bytes | None:
         try:
             if marks:
                 await self.overlay("marks", True)
+            elif hide_overlay:
+                await self.overlay("setVisible", False)
             return await self.page.screenshot(type="jpeg", quality=70, full_page=False)
         except PlaywrightError as exc:
             log.warning("screenshot failed: %s", exc)
@@ -315,6 +317,8 @@ class BrowserSession:
         finally:
             if marks:
                 await self.overlay("marks", False)
+            elif hide_overlay:
+                await self.overlay("setVisible", True)
 
     def _drain_notices(self) -> list[str]:
         notices, self._notices = self._notices, []

@@ -186,6 +186,10 @@ class ActionOutcome(BaseModel):
     message: str
     error_category: str | None = None
     data: Any = None
+    target: dict[str, Any] | None = Field(
+        None,
+        description="The element acted on: id, name, role and bbox (viewport px). Powers walkthroughs.",
+    )
 
     def summary(self) -> str:
         args = {k: v for k, v in self.arguments.items() if k != "status"}

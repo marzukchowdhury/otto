@@ -263,10 +263,11 @@ class ToolBox:
         if call.name not in TOOL_NAMES:
             return _fail(call, f"Unknown tool {call.name!r}.", "invalid_tool")
         handler = getattr(self, f"_t_{call.name}")
+        target = self._target(args.get("element_id"))
         try:
             message, data = await handler(**{k: v for k, v in args.items() if k != "status"})
             return ActionOutcome(
-                tool=call.name, arguments=args, ok=True, message=message, data=data
+                tool=call.name, arguments=args, ok=True, message=message, data=data, target=target
             )
         except OttoError as exc:
             return _fail(call, exc.for_model(), exc.category)
@@ -274,6 +275,17 @@ class ToolBox:
             return _fail(call, f"Browser error: {str(exc).splitlines()[0][:300]}", "browser_error")
         except TypeError as exc:  # bad/missing arguments from the model
             return _fail(call, f"Invalid arguments: {exc}", "invalid_arguments")
+
+    def _target(self, element_id: Any) -> dict[str, Any] | None:
+        """Snapshot of the element an action is about to touch (looked up before the page changes)."""
+        try:
+            el = self.ctx.executor.element_info(int(element_id)) if element_id is not None else None
+        except (TypeError, ValueError):
+            return None
+        if el is None:
+            return None
+        bbox = el.bbox.model_dump() if el.bbox else None
+        return {"id": el.id, "name": el.name, "role": el.role or el.tag, "bbox": bbox}
 
     # ------------------------------------------------------------------ approval gate
     async def _approve(

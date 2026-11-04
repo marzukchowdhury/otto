@@ -7,6 +7,7 @@ recovery, approvals, budgets, loop detection and replanning, guardrails and prom
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -88,6 +89,12 @@ async def test_multi_page_form_with_validation_recovery(settings, site):
     run = otto.store.get_run(result.run_id)
     assert len(run["steps_detail"]) == result.steps == 7
     assert all(s["screenshot_path"] for s in run["steps_detail"])
+    # Walkthrough data: every element action records what it touched, and clean screenshots exist.
+    clicks = [a for s in run["steps_detail"] for a in s["actions"] if a["tool"] == "click"]
+    assert clicks and all(a["target"]["bbox"]["width"] > 0 for a in clicks)
+    assert clicks[-1]["target"]["name"] == "Submit application"
+    first = Path(run["steps_detail"][0]["screenshot_path"])
+    assert first.with_name(first.stem + "_clean.jpg").exists()
 
 
 async def test_declined_approval_blocks_the_submit(settings, site):

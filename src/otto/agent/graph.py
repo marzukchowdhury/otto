@@ -90,6 +90,9 @@ def build_graph(ctx: AgentContext) -> Any:
         step_index = ctx.budget.steps + 1
         if obs.screenshot:
             obs.screenshot_path = ctx.store.save_screenshot(ctx.run_id, step_index, obs.screenshot)
+            # A clean copy (no marks, no overlay) for human-facing replays and walkthroughs.
+            if clean := await ctx.browser.screenshot(hide_overlay=True):
+                ctx.store.save_screenshot(ctx.run_id, step_index, clean, suffix="clean")
         await ctx.emit(
             "observation",
             step=step_index,
@@ -211,6 +214,7 @@ def build_graph(ctx: AgentContext) -> Any:
                 step=step.index,
                 tool=call.name,
                 ok=outcome.ok,
+                target=outcome.target,
                 message=outcome.message,
                 arguments={k: v for k, v in call.arguments.items() if k != "status"},
             )
