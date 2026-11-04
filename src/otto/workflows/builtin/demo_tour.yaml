@@ -1,0 +1,26 @@
+name: demo_tour
+title: Demo tour on the bundled demo site (research, outreach draft, form)
+description: >
+  A complete research-to-form run against the local demo site, so you can watch Otto work
+  without touching the real web. Start the site with `otto demo-site` first.
+tags: [demo]
+inputs:
+  site:
+    description: Demo site base URL
+    default: http://127.0.0.1:8765
+task: |
+  On the demo site at {site}:
+  1. Open the company directory and research Lumen Robotics: what they do, CEO, HQ, founding year,
+     funding, open roles and the latest news (the news loads a moment after the page).
+  2. Write outreach.md with a short LinkedIn message to their CEO that mentions one specific fact.
+  3. Fill in the partner application at {site}/apply as "Sam Rivera", sam.rivera@example.com,
+     company "Rivera Logistics", role Operations, team size 11-50, country Canada, and a one-line use
+     case about using warehouse robots. Stop on the review page (do not submit).
+  4. Finish with done() and put the research facts in data.
+start_url: "{site}"
+safety:
+  allowed_domains: ["127.0.0.1", "localhost"]
+  confirm_policy: deny
+budget:
+  max_steps: 30
+  max_cost_usd: 1.00

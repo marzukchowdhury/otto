@@ -1,0 +1,31 @@
+name: job_scout
+title: Scout open roles on a careers page
+description: Collects open roles matching your keywords from a company's careers page or job board into a CSV.
+tags: [jobs, research]
+inputs:
+  url:
+    description: Careers page or job board URL
+    required: true
+    example: https://news.ycombinator.com/jobs
+  keywords:
+    description: Keywords to match (comma-separated)
+    default: engineer, analyst
+  location:
+    description: Location or "remote" filter (optional)
+    default: ""
+task: |
+  Go to {url} and collect open roles that match any of these keywords: {keywords}.
+  Location preference (if any): {location}
+
+  - Read the listing with extract rather than scrolling item by item. Follow pagination or
+    "more" links up to 3 pages.
+  - For each matching role record: title, company, location, link.
+  - Save roles.csv with write_file (columns: title,company,location,link).
+  - Do not apply to anything or submit any forms.
+  - Finish with done(): how many roles matched, the 3 most promising ones, and data = list of roles.
+start_url: "{url}"
+safety:
+  confirm_policy: deny
+budget:
+  max_steps: 20
+  max_cost_usd: 0.75

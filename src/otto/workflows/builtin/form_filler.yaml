@@ -1,0 +1,34 @@
+name: form_filler
+title: Fill out a multi-page web form from your details
+description: >
+  Fills a (possibly multi-page) form using the details you provide, fixes validation errors,
+  and stops on the final review page for you to check, unless you say to submit.
+tags: [forms]
+inputs:
+  url:
+    description: The form's URL
+    required: true
+  details:
+    description: "Your details, as free text or key: value pairs"
+    required: true
+    example: "Name: Ada Lovelace; Email: ada@example.com; Company: Analytical Engines"
+  submit:
+    description: "'yes' to submit at the end (you will still be asked to approve), otherwise stop at review"
+    default: "no"
+task: |
+  Fill out the form at {url} using only these details:
+  {details}
+
+  - Work through every page. Read each field's label and use the matching detail.
+  - If a required field has no matching detail, choose the most neutral sensible option, and note it.
+  - If the page shows validation errors, fix them and continue.
+  - Never type passwords or payment details.
+  - Submit at the end only if this says yes: {submit}. Otherwise stop on the final review page.
+  - Finish with done(): summarise what you filled, any guesses you made, and the confirmation or
+    reference number if you submitted. Put the field values you used in data.
+start_url: "{url}"
+safety:
+  confirm_policy: ask
+budget:
+  max_steps: 30
+  max_cost_usd: 1.00

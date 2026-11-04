@@ -1,0 +1,26 @@
+name: price_compare
+title: Compare a product's price across shops
+description: Finds the same product on several shops, compares prices, and saves a CSV.
+tags: [shopping, research]
+inputs:
+  product:
+    description: Product to look for
+    required: true
+    example: Aurora Desk Lamp
+  shops:
+    description: Comma-separated shop URLs to check
+    required: true
+task: |
+  Find "{product}" on each of these shops: {shops}
+
+  - Use each shop's search box if it has one, otherwise browse its listing (check every page).
+  - Record the exact product name, price and the page URL. Mark a shop "not found" if it isn't there.
+  - Do not add anything to a cart and do not buy anything.
+  - Save prices.csv with write_file (columns: shop,product,price,url).
+  - Finish with done(): say which shop is cheapest and by how much, and put
+    data = {{"cheapest": "...", "rows": [{{"shop": "...", "price": 0.0, "url": "..."}}]}}.
+safety:
+  confirm_policy: deny
+budget:
+  max_steps: 25
+  max_cost_usd: 0.75

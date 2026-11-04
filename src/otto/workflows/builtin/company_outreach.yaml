@@ -1,0 +1,43 @@
+name: company_outreach
+title: Research a company and draft a LinkedIn message
+description: >
+  Researches a company on the open web, collects key facts with sources, and drafts a short,
+  personalised LinkedIn connection message. Otto drafts only; it never logs in or sends.
+tags: [research, outreach]
+inputs:
+  company:
+    description: Company name or website
+    required: true
+    example: linear.app
+  recipient:
+    description: Who the message is for (name and/or role)
+    default: the founder or CEO
+  sender:
+    description: About you, in a sentence (who you are and why you're reaching out)
+    required: true
+    example: I'm Marzuk, I build browser automation agents and I'd love to swap notes on AI ops.
+  tone:
+    description: Tone of the message
+    default: warm, specific and brief
+task: |
+  Research the company "{company}" and draft a LinkedIn connection message to {recipient}.
+
+  1. Find the company's official website (navigate directly if "{company}" is a domain, else web_search).
+  2. Collect these facts, each with its source URL, using extract and save_finding:
+     what they do (one line), who they serve, founding year, HQ, leadership (especially {recipient}),
+     size if stated, and one or two recent, specific developments (launch, funding, hiring, news).
+     Prefer the official site, then reputable coverage. Skip anything you can't verify.
+  3. Write outreach.md with write_file containing:
+     - "## Key facts": bullet list of facts with sources
+     - "## LinkedIn message": a connection note under 300 characters, in a {tone} tone,
+       that references one specific, verified fact and says why the sender is reaching out.
+       Sender context: {sender}
+     - "## Longer follow-up": 3 to 5 sentences for after they accept.
+  4. Do NOT open or log into LinkedIn and do not send anything.
+  5. Finish with done(): a friendly summary, and data = {{"facts": [...], "message": "...", "sources": [...]}}.
+safety:
+  confirm_policy: deny
+  blocked_domains: ["*linkedin.com", "*.bank", "*paypal.com"]
+budget:
+  max_steps: 30
+  max_cost_usd: 1.50

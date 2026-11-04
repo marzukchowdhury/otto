@@ -1,0 +1,31 @@
+# Copy to otto.yaml to change defaults. Environment variables (OTTO_...) and CLI flags override this file.
+
+model: claude-opus-5-5   # or claude-sonnet-5-5, claude-haiku-5-5, gpt-4o, or a local model
+effort: medium           # Claude 5.x: low | medium | high | xhigh | max
+vision: true
+headless: true
+show_overlay: true       # Otto's highlight ring and status pill in the page
+
+budget:
+  max_steps: 40
+  max_cost_usd: 1.50
+  max_tokens: 1500000
+  max_wall_time_s: 900
+  warn_fraction: 0.8
+
+safety:
+  allowed_domains: []                     # e.g. ["*.example.com", "news.ycombinator.com"]
+  blocked_domains: ["*.bank", "*paypal.com", "*.gov"]
+  confirm_policy: ask                     # ask | allow | deny
+  allow_sensitive_inputs: false
+  upload_dir: null                        # folder Otto may upload files from
+
+agent:
+  max_actions_per_step: 3
+  history_window: 10
+  max_elements: 160
+  replan_after_failures: 2
+
+memory:
+  enabled: true
+  scope: default

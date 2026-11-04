@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Otto · your browser buddy</title>
+<style>
+:root{
+  --bg:#f5f3ff; --panel:#ffffff; --ink:#1e1b2e; --muted:#6b6880; --line:#e9e5f7;
+  --brand:#7c3aed; --brand2:#38bdf8; --soft:#f1ecff; --ok:#059669; --bad:#dc2626; --warn:#b45309;
+  --radius:18px; --shadow:0 10px 30px rgba(76,29,149,.08);
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:radial-gradient(1200px 600px at 10% -10%,#ede9fe 0,transparent 60%),radial-gradient(900px 500px at 110% 10%,#e0f2fe 0,transparent 55%),var(--bg);
+  color:var(--ink);font:15px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+button{font:inherit;cursor:pointer}
+.orb{width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,#a78bfa,var(--brand2));box-shadow:0 0 0 0 rgba(167,139,250,.6);flex:none}
+.orb.live{animation:pulse 1.6s infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(167,139,250,.6)}70%{box-shadow:0 0 0 12px rgba(167,139,250,0)}100%{box-shadow:0 0 0 0 rgba(167,139,250,0)}}
+header{display:flex;align-items:center;gap:12px;padding:14px 24px}
+header h1{font-size:19px;margin:0;letter-spacing:-.01em}
+header .pill{font-size:12px;color:var(--muted);background:#fff;border:1px solid var(--line);padding:3px 10px;border-radius:999px}
+header nav{margin-left:auto;display:flex;gap:6px}
+header nav button{border:0;background:transparent;padding:7px 14px;border-radius:999px;color:var(--muted)}
+header nav button.on{background:#fff;color:var(--ink);box-shadow:var(--shadow)}
+.app{display:grid;grid-template-columns:minmax(360px,460px) 1fr;gap:18px;padding:0 24px 24px;height:calc(100vh - 66px)}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);min-height:0}
+/* chat */
+.chat{display:flex;flex-direction:column}
+.feed{flex:1;overflow:auto;padding:18px 18px 6px}
+.row{display:flex;gap:10px;margin:10px 0;align-items:flex-start}
+.row .orb{width:26px;height:26px}
+.bubble{background:var(--soft);padding:10px 14px;border-radius:16px 16px 16px 4px;max-width:88%}
+.row.me{justify-content:flex-end}.row.me .bubble{background:var(--brand);color:#fff;border-radius:16px 16px 4px 16px}
+.acts{margin:2px 0 0 36px}
+.act{font-size:12.5px;color:var(--muted);padding:1px 0;font-family:ui-monospace,Consolas,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.act.fail{color:var(--bad)}
+.note{font-size:13px;color:var(--warn);margin:6px 0 6px 36px}
+.card{border:1px solid var(--line);border-radius:14px;padding:14px;margin:10px 0 10px 36px;background:#fff}
+.card h3{margin:0 0 8px;font-size:14px}
+.card.confirm{border-color:#fcd34d;background:#fffbeb}.card.ask{border-color:#bae6fd;background:#f0f9ff}
+.card.report{border-color:#c4b5fd}.card.report.bad{border-color:#fecaca}
+.plan li{margin:3px 0}.plan li.done{color:var(--muted);text-decoration:line-through}.plan li.in_progress{font-weight:600}
+.btn{border:0;border-radius:10px;padding:8px 14px;background:var(--brand);color:#fff}
+.btn.ghost{background:#fff;color:var(--ink);border:1px solid var(--line)}
+.btn.red{background:#fee2e2;color:#991b1b}.btn:disabled{opacity:.5;cursor:default}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0 36px}
+.chip{border:1px solid var(--line);background:#fff;border-radius:999px;padding:6px 12px;font-size:13px}
+.chip:hover{border-color:var(--brand);color:var(--brand)}
+.composer{border-top:1px solid var(--line);padding:12px;display:flex;gap:8px;align-items:flex-end}
+.composer textarea{flex:1;resize:none;border:1px solid var(--line);border-radius:14px;padding:10px 12px;font:inherit;min-height:44px;max-height:140px;outline:none}
+.composer textarea:focus{border-color:var(--brand)}
+.icon{width:44px;height:44px;border-radius:14px;border:1px solid var(--line);background:#fff;display:grid;place-items:center;flex:none}
+.icon.rec{background:#fee2e2;border-color:#fecaca}
+.form-grid label{display:block;font-size:12.5px;color:var(--muted);margin:8px 0 3px}
+.form-grid input,.form-grid textarea{width:100%;border:1px solid var(--line);border-radius:10px;padding:8px 10px;font:inherit}
+pre{background:#0f172a;color:#e2e8f0;padding:10px;border-radius:10px;overflow:auto;font-size:12px;max-height:260px}
+/* live view */
+.live{display:flex;flex-direction:column;padding:16px;gap:12px}
+.browser{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:#f8fafc;flex:1;display:flex;flex-direction:column;min-height:0}
+.chrome{display:flex;align-items:center;gap:8px;padding:9px 12px;background:#fff;border-bottom:1px solid var(--line)}
+.dots i{display:inline-block;width:10px;height:10px;border-radius:50%;background:#e5e7eb;margin-right:5px}
+.url{flex:1;font-size:12.5px;color:var(--muted);background:#f4f4f8;border-radius:999px;padding:4px 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.screen{flex:1;display:grid;place-items:center;min-height:0;overflow:hidden}
+.screen img{max-width:100%;max-height:100%;object-fit:contain;display:block}
+.empty{color:var(--muted);text-align:center;padding:40px}
+.statusbar{display:flex;align-items:center;gap:12px}
+.statusbar .txt{font-weight:600}
+.meters{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.meter{background:#faf9ff;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.meter span{font-size:12px;color:var(--muted)}.meter b{display:block;font-size:16px}
+.bar{height:5px;background:#ede9fe;border-radius:99px;margin-top:6px;overflow:hidden}.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--brand),var(--brand2));transition:width .4s}
+.controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.toggle{display:flex;gap:6px;align-items:center;font-size:13px;color:var(--muted);margin-left:auto}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:999px;overflow:hidden}.seg button{border:0;background:#fff;padding:4px 10px;font-size:12px;color:var(--muted)}.seg button.on{background:var(--soft);color:var(--brand)}
+/* history */
+.history{padding:20px;overflow:auto;grid-column:1 / -1;display:none}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);font-size:14px}
+.tag{font-size:12px;padding:2px 9px;border-radius:999px;background:#fee2e2;color:#991b1b}.tag.ok{background:#d1fae5;color:#065f46}.tag.run{background:#e0f2fe;color:#075985}
+.banner{margin:0 0 0 36px;font-size:13px;background:#fffbeb;border:1px solid #fde68a;padding:10px 12px;border-radius:12px}
+@media(max-width:900px){.app{grid-template-columns:1fr;height:auto}.live{min-height:520px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="orb" id="hdrOrb"></div><h1>Otto</h1><span class="pill" id="modelPill">…</span>
+  <nav><button class="on" data-tab="work">Work with Otto</button><button data-tab="history">History</button></nav>
+</header>
+
+<div class="app" id="app">
+  <section class="panel chat" id="chatPanel">
+    <div class="feed" id="feed"></div>
+    <div class="composer">
+      <button class="icon" id="mic" title="Speak your request">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5"/></svg>
+      </button>
+      <textarea id="input" rows="1" placeholder="What should we get done?"></textarea>
+      <button class="btn" id="send" style="height:44px">Go</button>
+    </div>
+  </section>
+
+  <section class="panel live" id="livePanel">
+    <div class="statusbar"><div class="orb" id="liveOrb"></div><div><div class="txt" id="liveStatus">Otto is ready when you are.</div>
+      <div style="font-size:12.5px;color:var(--muted)" id="liveSub">You can watch every step here, and jump in at any time.</div></div></div>
+    <div class="browser">
+      <div class="chrome"><span class="dots"><i></i><i></i><i></i></span><div class="url" id="url">about:blank</div>
+        <div class="seg"><button class="on" data-view="live">Live</button><button data-view="eyes">Otto's eyes</button></div></div>
+      <div class="screen" id="screen"><div class="empty">The browser view appears here once Otto starts.</div></div>
+    </div>
+    <div class="meters">
+      <div class="meter"><span>Steps</span><b id="mSteps">0</b><div class="bar"><i id="bSteps"></i></div></div>
+      <div class="meter"><span>Cost</span><b id="mCost">$0.000</b><div class="bar"><i id="bCost"></i></div></div>
+      <div class="meter"><span>Tokens</span><b id="mTokens">0</b><div class="bar"><i id="bTokens"></i></div></div>
+      <div class="meter"><span>Time</span><b id="mTime">0s</b><div class="bar"><i id="bTime"></i></div></div>
+    </div>
+    <div class="controls">
+      <button class="btn ghost" id="pauseBtn" disabled>Pause</button>
+      <button class="btn red" id="stopBtn" disabled>Stop</button>
+      <label class="toggle"><input type="checkbox" id="speak"> Read updates aloud</label>
+    </div>
+  </section>
+
+  <section class="panel history" id="historyPanel">
+    <div class="stats" id="stats"></div>
+    <table><thead><tr><th>When</th><th>Task</th><th>Result</th><th>Steps</th><th>Cost</th><th></th></tr></thead><tbody id="runsBody"></tbody></table>
+  </section>
+</div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const feed = $("#feed");
+const state = { running: false, paused: false, view: "live", lastFrame: null, lastShot: null, budget: null, actsEl: null, planEl: null, workflows: [], config: {} };
+
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const scroll = () => (feed.scrollTop = feed.scrollHeight);
+const api = async (path, body) => {
+  const res = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || res.statusText);
+  return res.json();
+};
+
+function otto(html, cls = "") {
+  const row = document.createElement("div");
+  row.className = "row";
+  row.innerHTML = `<div class="orb"></div><div class="bubble ${cls}">${html}</div>`;
+  feed.appendChild(row);
+  const acts = document.createElement("div");
+  acts.className = "acts";
+  feed.appendChild(acts);
+  state.actsEl = acts;
+  scroll();
+  return row;
+}
+function me(text) {
+  const row = document.createElement("div");
+  row.className = "row me";
+  row.innerHTML = `<div class="bubble">${esc(text)}</div>`;
+  feed.appendChild(row); scroll();
+}
+function card(html, cls = "") {
+  const el = document.createElement("div");
+  el.className = `card ${cls}`;
+  el.innerHTML = html;
+  feed.appendChild(el); scroll();
+  return el;
+}
+function note(text) {
+  const el = document.createElement("div");
+  el.className = "note"; el.textContent = text;
+  feed.appendChild(el); scroll();
+}
+
+// ------------------------------------------------------------------ welcome
+function welcome() {
+  feed.innerHTML = "";
+  otto("Hi, I'm <b>Otto</b>. Tell me what you need, and I'll open a browser and get it done while you watch. You can pause me, steer me, or stop me at any point, and I'll always ask before submitting or sending anything.");
+  const chips = document.createElement("div");
+  chips.className = "chips";
+  const quick = state.workflows.filter((w) => w.name !== "demo_tour");
+  chips.innerHTML = quick.map((w) => `<button class="chip" data-wf="${esc(w.name)}">${esc(w.title)}</button>`).join("")
+    + `<button class="chip" data-demo="1">Watch a demo (no API key)</button>`;
+  feed.appendChild(chips);
+  chips.querySelectorAll("[data-wf]").forEach((b) => (b.onclick = () => workflowForm(b.dataset.wf)));
+  chips.querySelector("[data-demo]").onclick = () => startRun({ offline_demo: true, task: "" }, "Show me a demo on the practice site");
+  if (!state.config.has_key) {
+    const b = document.createElement("div");
+    b.className = "banner";
+    b.innerHTML = `No API key found for <b>${esc(state.config.model)}</b>. Add <code>ANTHROPIC_API_KEY</code> or <code>OPENAI_API_KEY</code> to <code>.env</code>, or try the offline demo above.`;
+    feed.appendChild(b);
+  }
+}
+
+function workflowForm(name) {
+  const wf = state.workflows.find((w) => w.name === name);
+  const fields = Object.entries(wf.inputs).map(([k, v]) => `<label>${esc(k)}${v.required ? " *" : ""} <span style="opacity:.7">${esc(v.description)}</span></label>
+    <input name="${esc(k)}" placeholder="${esc(v.example || v.default || "")}" value="${esc(v.default || "")}">`).join("");
+  const el = card(`<h3>${esc(wf.title)}</h3><div style="font-size:13px;color:var(--muted)">${esc(wf.description)}</div>
+    <form class="form-grid">${fields}<div style="margin-top:12px;display:flex;gap:8px"><button class="btn" type="submit">Start</button>
+    <button class="btn ghost" type="button" data-cancel>Cancel</button></div></form>`);
+  el.querySelector("[data-cancel]").onclick = () => el.remove();
+  el.querySelector("form").onsubmit = (e) => {
+    e.preventDefault();
+    const inputs = Object.fromEntries(new FormData(e.target).entries());
+    el.remove();
+    startRun({ workflow: name, inputs, task: "" }, `${wf.title}: ${Object.values(inputs).filter(Boolean).join(" · ")}`);
+  };
+}
+
+// ------------------------------------------------------------------ runs
+async function startRun(body, label) {
+  me(label);
+  try {
+    await api("/api/runs", body);
+    setRunning(true);
+  } catch (err) {
+    otto(`Hmm, I couldn't start: ${esc(err.message)}`);
+  }
+}
+
+function setRunning(on) {
+  state.running = on;
+  $("#pauseBtn").disabled = !on; $("#stopBtn").disabled = !on;
+  $("#hdrOrb").classList.toggle("live", on); $("#liveOrb").classList.toggle("live", on);
+  $("#send").textContent = on ? "Tell Otto" : "Go";
+  $("#input").placeholder = on ? "Tell Otto something…" : "What should we get done?";
+  if (!on) { state.paused = false; $("#pauseBtn").textContent = "Pause"; }
+}
+
+$("#send").onclick = async () => {
+  const text = $("#input").value.trim();
+  if (!text) return;
+  $("#input").value = "";
+  if (state.running) {
+    await api("/api/control", { action: "message", text }).catch((e) => note(e.message));
+  } else {
+    startRun({ task: text }, text);
+  }
+};
+$("#input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#send").click(); } });
+$("#pauseBtn").onclick = async () => {
+  state.paused = !state.paused;
+  await api("/api/control", { action: state.paused ? "pause" : "resume" });
+  $("#pauseBtn").textContent = state.paused ? "Resume" : "Pause";
+  $("#liveSub").textContent = state.paused ? "Paused. Type a message to steer me, then resume." : "";
+};
+$("#stopBtn").onclick = () => api("/api/control", { action: "stop" }).catch(() => {});
+
+// ------------------------------------------------------------------ live view
+document.querySelectorAll("[data-view]").forEach((b) => (b.onclick = () => {
+  document.querySelectorAll("[data-view]").forEach((x) => x.classList.toggle("on", x === b));
+  state.view = b.dataset.view; paint();
+}));
+function paint() {
+  const src = state.view === "eyes" ? state.lastShot || state.lastFrame : state.lastFrame || state.lastShot;
+  if (!src) return;
+  let img = $("#screen img");
+  if (!img) { $("#screen").innerHTML = "<img alt='Otto\'s browser'>"; img = $("#screen img"); }
+  img.src = src;
+}
+function meters(b) {
+  if (!b) return;
+  const pct = (a, m) => `${Math.min(100, (a / m) * 100).toFixed(0)}%`;
+  $("#mSteps").textContent = `${b.steps}/${b.max_steps}`; $("#bSteps").style.width = pct(b.steps, b.max_steps);
+  $("#mCost").textContent = `$${b.cost_usd.toFixed(3)}`; $("#bCost").style.width = pct(b.cost_usd, b.max_cost_usd);
+  $("#mTokens").textContent = b.tokens.toLocaleString(); $("#bTokens").style.width = pct(b.tokens, b.max_tokens);
+  $("#mTime").textContent = `${Math.round(b.elapsed_s)}s`; $("#bTime").style.width = pct(b.elapsed_s, state.config.budget?.max_wall_time_s || 900);
+}
+
+// ------------------------------------------------------------------ voice
+const speakOn = () => $("#speak").checked && "speechSynthesis" in window;
+function say(text) {
+  if (!speakOn()) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.rate = 1.05; speechSynthesis.speak(u);
+}
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (!Recognition) { $("#mic").title = "Voice input isn't supported in this browser"; $("#mic").style.opacity = .45; }
+$("#mic").onclick = () => {
+  if (!Recognition) return;
+  const rec = new Recognition();
+  rec.lang = navigator.language || "en-US"; rec.interimResults = true;
+  $("#mic").classList.add("rec");
+  rec.onresult = (e) => { $("#input").value = Array.from(e.results).map((r) => r[0].transcript).join(" "); };
+  rec.onend = () => { $("#mic").classList.remove("rec"); $("#input").focus(); };
+  rec.start();
+};
+
+// ------------------------------------------------------------------ events
+function handle(ev) {
+  const d = ev.data;
+  switch (ev.type) {
+    case "run_started":
+      setRunning(true); state.lastFrame = state.lastShot = null; meters(d.budget);
+      $("#liveStatus").textContent = "Getting started…"; $("#liveSub").textContent = `Using ${d.model}`;
+      break;
+    case "plan": {
+      const html = `<h3>My plan</h3><ol class="plan">${d.steps.map((s) => `<li class="${esc(s.status)}">${esc(s.text)}</li>`).join("")}</ol>`;
+      if (state.planEl && state.planEl.isConnected) state.planEl.innerHTML = html; else state.planEl = card(html);
+      break;
+    }
+    case "status":
+      otto(esc(d.message)); $("#liveStatus").textContent = d.message; say(d.message);
+      break;
+    case "observation":
+      $("#url").textContent = d.url || "";
+      if (d.screenshot) { state.lastShot = `/api/file?path=${encodeURIComponent(d.screenshot)}`; paint(); }
+      (d.notices || []).forEach((n) => note(n));
+      break;
+    case "frame":
+      state.lastFrame = `data:image/jpeg;base64,${d.image}`; paint();
+      break;
+    case "action": {
+      const el = document.createElement("div");
+      el.className = `act ${d.ok ? "" : "fail"}`;
+      el.textContent = `${d.ok ? "✓" : "✗"} ${d.tool}: ${d.message}`;
+      el.title = d.message;
+      (state.actsEl || feed).appendChild(el); scroll();
+      break;
+    }
+    case "step_finished": state.budget = d.budget; meters(d.budget); break;
+    case "warning": note(d.message); break;
+    case "user_message": if (!d.queued) note(`Otto read your note: "${d.message}"`); else me(d.message); break;
+    case "confirm_request": {
+      say("I need your OK before I do that.");
+      const el = card(`<h3>Can I go ahead?</h3><div><b>${esc(d.action)}</b></div><div style="font-size:13px;color:var(--muted);margin:4px 0 10px">${esc(d.reason)}</div>
+        <button class="btn" data-yes>Yes, go ahead</button> <button class="btn ghost" data-no>No, don't</button>`, "confirm");
+      const answer = (v) => api("/api/answer", { approved: v }).then(() => { el.querySelectorAll("button").forEach((b) => (b.disabled = true)); el.insertAdjacentHTML("beforeend", `<div style="margin-top:8px;font-size:13px">${v ? "Approved." : "Declined."}</div>`); });
+      el.querySelector("[data-yes]").onclick = () => answer(true);
+      el.querySelector("[data-no]").onclick = () => answer(false);
+      break;
+    }
+    case "ask_human": {
+      say(d.question);
+      const el = card(`<h3>Quick question</h3><div>${esc(d.question)}</div><div class="form-grid"><input placeholder="Your answer"></div>
+        <div style="margin-top:8px"><button class="btn" data-send>Answer</button> <button class="btn ghost" data-skip>Skip</button></div>`, "ask");
+      const send = (text) => api("/api/answer", { text }).then(() => el.querySelectorAll("button,input").forEach((b) => (b.disabled = true)));
+      el.querySelector("[data-send]").onclick = () => send(el.querySelector("input").value);
+      el.querySelector("[data-skip]").onclick = () => send("");
+      break;
+    }
+    case "run_finished": {
+      const r = d.result; setRunning(false);
+      $("#liveStatus").textContent = r.success ? "All done!" : "I stopped. Here's what I have.";
+      $("#liveSub").textContent = `${r.steps} steps · $${r.usage.cost_usd.toFixed(4)} · ${Math.round(r.duration_s)}s`;
+      const outs = (r.outputs || []).map((p) => `<a href="/api/file?path=${encodeURIComponent(p)}" target="_blank">${esc(p.split(/[\\/]/).pop())}</a>`).join(" · ");
+      card(`<h3>${r.success ? "Done" : "Stopped"}</h3><div style="white-space:pre-wrap">${esc(r.summary)}</div>
+        ${r.data ? `<pre>${esc(JSON.stringify(r.data, null, 2))}</pre>` : ""}
+        ${outs ? `<div style="margin-top:8px">Files: ${outs}</div>` : ""}
+        <div style="margin-top:10px"><a class="btn ghost" style="text-decoration:none" href="/api/runs/${r.run_id}/report" target="_blank">Open the step-by-step replay</a></div>`,
+        `report ${r.success ? "" : "bad"}`);
+      say(r.success ? "All done! Here's what I found." : "I had to stop. Here's what I have so far.");
+      loadHistory();
+      break;
+    }
+  }
+}
+
+function connect() {
+  const es = new EventSource("/api/events");
+  es.onmessage = (m) => handle(JSON.parse(m.data));
+  es.onerror = () => { es.close(); setTimeout(connect, 1500); };
+}
+
+// ------------------------------------------------------------------ history
+document.querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => {
+  document.querySelectorAll("[data-tab]").forEach((x) => x.classList.toggle("on", x === b));
+  const hist = b.dataset.tab === "history";
+  $("#historyPanel").style.display = hist ? "block" : "none";
+  $("#chatPanel").style.display = hist ? "none" : ""; $("#livePanel").style.display = hist ? "none" : "";
+  if (hist) loadHistory();
+}));
+async function loadHistory() {
+  const [runs, stats] = await Promise.all([api("/api/runs"), api("/api/stats")]);
+  const stat = (k, v) => `<div class="meter"><span>${k}</span><b>${v}</b></div>`;
+  $("#stats").innerHTML = stats.runs ? stat("Runs", stats.runs) + stat("Success rate", `${Math.round(stats.success_rate * 100)}%`)
+    + stat("Avg cost", `$${stats.avg_cost_usd.toFixed(4)}`) + stat("Avg steps", stats.avg_steps.toFixed(1)) : stat("Runs", 0);
+  $("#runsBody").innerHTML = runs.map((r) => `<tr><td>${new Date(r.started_at * 1000).toLocaleString()}</td><td>${esc((r.task || "").slice(0, 90))}</td>
+    <td><span class="tag ${r.status === "succeeded" ? "ok" : r.status === "running" ? "run" : ""}">${esc(r.status)}</span></td>
+    <td>${r.steps}</td><td>$${(r.cost_usd || 0).toFixed(4)}</td><td><a href="/api/runs/${r.id}/report" target="_blank">Replay</a></td></tr>`).join("");
+}
+
+(async function init() {
+  [state.config, state.workflows] = await Promise.all([api("/api/config"), api("/api/workflows")]);
+  $("#modelPill").textContent = state.config.model;
+  welcome();
+  connect();
+})();
+</script>
+</body>
+</html>
