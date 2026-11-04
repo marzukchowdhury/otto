@@ -21,7 +21,8 @@ from pydantic_settings import (
 )
 
 Effort = Literal["low", "medium", "high", "xhigh", "max"]
-ProviderName = Literal["auto", "anthropic", "openai", "openai_compatible", "scripted"]
+ProviderName = Literal["auto", "anthropic", "openai", "openrouter", "openai_compatible", "scripted"]
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 ConfirmPolicy = Literal["ask", "allow", "deny"]
 
 
@@ -202,6 +203,10 @@ def infer_provider(
     if provider != "auto":
         return provider
     name = model.lower()
+    if base_url and "openrouter.ai" in base_url:
+        return "openrouter"
+    if "/" in name and not base_url:
+        return "openrouter"  # OpenRouter ids look like "anthropic/claude-haiku-5.5"
     if name.startswith("claude"):
         return "anthropic"
     if name.startswith(("gpt-", "o1", "o3", "o4", "chatgpt")):

@@ -59,9 +59,19 @@ CONSERVATIVE_DEFAULT = Price(5.00, 25.00)
 FREE = Price(0.0, 0.0, 0.0, 0.0)
 
 
+def normalise(model: str) -> str:
+    """``anthropic/claude-haiku-5.5:batch`` -> ``claude-haiku-5-5`` (our table's spelling)."""
+    name = model.split("/", 1)[-1].split(":", 1)[0].lower()
+    head, _, tail = name.rpartition("-")
+    if head and tail.replace(".", "").isdigit():  # version suffix like 5.5 -> 5-5
+        name = f"{head}-{tail.replace('.', '-')}"
+    return name
+
+
 def price_for(model: str, *, local: bool = False) -> Price:
-    if local:
+    if local or model.endswith(":free"):
         return FREE
+    model = normalise(model) if "/" in model or ":" in model else model
     if model in PRICES:
         return PRICES[model]
     # Longest known prefix wins, so dated or suffixed ids still resolve.

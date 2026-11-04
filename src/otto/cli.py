@@ -414,6 +414,7 @@ def doctor() -> None:
         ("Model", f"{s.model} ({s.resolved_provider()})"),
         ("ANTHROPIC_API_KEY", "set" if os.getenv("ANTHROPIC_API_KEY") else "missing"),
         ("OPENAI_API_KEY", "set" if os.getenv("OPENAI_API_KEY") else "missing"),
+        ("OPENROUTER_API_KEY", "set" if os.getenv("OPENROUTER_API_KEY") else "missing"),
         ("Data dir", str(s.data_dir.resolve())),
         (
             "Budget",
@@ -597,7 +598,11 @@ def _kv(item: str) -> tuple[str, str]:
 
 def _check_keys(settings: OttoSettings) -> None:
     provider = settings.resolved_provider()
-    needed = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}.get(provider)
+    needed = {
+        "anthropic": "ANTHROPIC_API_KEY",
+        "openai": "OPENAI_API_KEY",
+        "openrouter": "OPENROUTER_API_KEY",
+    }.get(provider)
     if needed and not (settings.api_key or os.getenv(needed)):
         console.print(
             f"[red]{needed} is not set.[/] Add it to .env, or try [bold]otto demo --offline[/]."

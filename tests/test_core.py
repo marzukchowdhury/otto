@@ -120,3 +120,30 @@ def test_text_tool_call_fallback_for_local_models():
     assert calls[0].name == "click" and calls[0].arguments["element_id"] == 4
     assert _tool_calls_from_text("no json here", {"click"}) == []
     assert _tool_calls_from_text('{"tool": "rm_rf"}', {"click"}) == []
+
+
+# ---------------------------------------------------------------- OpenRouter
+def test_openrouter_routing_pricing_and_reported_cost():
+    from types import SimpleNamespace
+
+    from otto.llm import make_provider
+    from otto.llm.openai_provider import _reported_cost, is_local_url
+    from otto.llm.pricing import normalise
+
+    assert infer_provider("anthropic/claude-haiku-5.5") == "openrouter"
+    assert infer_provider("anything", "auto", "https://openrouter.ai/api/v1") == "openrouter"
+    assert normalise("anthropic/claude-haiku-5.5:batch") == "claude-haiku-5-5"
+    assert price_for("anthropic/claude-sonnet-5.5").output == 10.00
+    assert price_for("google/gemma-4-31b-it:free").input == 0
+
+    p = make_provider(OttoSettings(_env_file=None, model="anthropic/claude-haiku-5.5"))
+    assert p.kind == "openrouter" and not p.local and "openrouter.ai" in str(p.client.base_url)
+
+    # Only servers on this machine are free; a remote "compatible" server is priced.
+    assert is_local_url("http://localhost:11434/v1") and is_local_url("http://127.0.0.1:1234")
+    assert not is_local_url("https://api.example.com/v1")
+
+    # OpenRouter's own per-request accounting wins over our price table.
+    assert _reported_cost(SimpleNamespace(cost=0.00123)) == 0.00123
+    assert _reported_cost(SimpleNamespace(model_extra={"cost": "0.5"})) == 0.5
+    assert _reported_cost(SimpleNamespace(model_extra={})) is None

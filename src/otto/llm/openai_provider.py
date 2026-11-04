@@ -1,4 +1,11 @@
-"""GPT-4o and any OpenAI-compatible endpoint (Ollama, vLLM, LM Studio, OpenRouter...).
+"""OpenAI, OpenRouter and any OpenAI-compatible endpoint (Ollama, vLLM, LM Studio...).
+
+* **openai**: GPT models with an OPENAI_API_KEY.
+* **openrouter**: hundreds of models (Claude, Gemini, GPT, Qwen...) behind one key
+  (OPENROUTER_API_KEY). Costs come from OpenRouter's own per-request accounting, so budgets
+  stay exact whatever the model.
+* **openai_compatible**: anything else with an OpenAI-style API. It is only treated as free
+  when it runs on this machine (localhost); remote servers are priced, never assumed free.
 
 Local models are often weaker at native tool calling, so if a reply contains no tool calls
 but its text holds a JSON object like ``{"tool": "click", "arguments": {...}}`` we parse
@@ -8,13 +15,15 @@ that instead. This one fallback makes small local models usable.
 from __future__ import annotations
 
 import json
+import os
 import re
 import uuid
-from typing import Any
+from typing import Any, Literal
+from urllib.parse import urlparse
 
 import openai
 
-from otto.config import OttoSettings
+from otto.config import OPENROUTER_BASE_URL, OttoSettings
 from otto.core.retry import retry_async
 from otto.errors import LLMError
 from otto.llm.base import ImagePart, Message, TextPart, ToolSpec
@@ -38,20 +47,49 @@ def _retryable(exc: BaseException) -> bool:
     }
 
 
+Kind = Literal["openai", "openrouter", "openai_compatible"]
+_LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
+
+
+def is_local_url(url: str | None) -> bool:
+    host = (urlparse(url).hostname or "") if url else ""
+    return host in _LOCAL_HOSTS or host.endswith(".localhost")
+
+
 class OpenAIProvider:
     def __init__(
-        self, settings: OttoSettings, *, model: str | None = None, compatible: bool = False
+        self,
+        settings: OttoSettings,
+        *,
+        model: str | None = None,
+        kind: Kind = "openai",
+        compatible: bool | None = None,  # backwards compatible alias for kind="openai_compatible"
     ) -> None:
+        if compatible:
+            kind = "openai_compatible"
         self.model = model or settings.model
         self.settings = settings
-        self.compatible = compatible
+        self.kind = kind
+        base_url = settings.base_url or (OPENROUTER_BASE_URL if kind == "openrouter" else None)
+        # Free only when the model runs on this machine; a remote "compatible" server costs money.
+        self.local = kind == "openai_compatible" and is_local_url(base_url)
+        self.compatible = (
+            kind != "openai"
+        )  # these servers take max_tokens, not max_completion_tokens
         kwargs: dict[str, Any] = {"max_retries": 0}
         if settings.api_key:
             kwargs["api_key"] = settings.api_key.get_secret_value()
-        elif compatible:
+        elif kind == "openrouter":
+            kwargs["api_key"] = os.getenv("OPENROUTER_API_KEY") or "missing-openrouter-key"
+        elif kind == "openai_compatible":
             kwargs["api_key"] = "not-needed"  # most local servers ignore the key
-        if settings.base_url:
-            kwargs["base_url"] = settings.base_url
+        if base_url:
+            kwargs["base_url"] = base_url
+        if kind == "openrouter":
+            kwargs["default_headers"] = {
+                "X-Title": "Otto",
+                "HTTP-Referer": "https://github.com/marzukchowdhury/otto",
+            }
         self.client = openai.AsyncOpenAI(**kwargs)
 
     async def complete(
@@ -82,6 +120,9 @@ class OpenAIProvider:
                 for t in tools
             ]
             req["tool_choice"] = "auto"
+        if self.kind == "openrouter":
+            # Ask OpenRouter to report what this request actually cost.
+            req["extra_body"] = {"usage": {"include": True}}
 
         async def call() -> Any:
             return await self.client.chat.completions.create(**req)
@@ -91,7 +132,8 @@ class OpenAIProvider:
                 call, attempts=self.settings.agent.llm_retries, is_retryable=_retryable
             )
         except openai.APIError as exc:
-            raise LLMError(f"OpenAI API error: {exc}") from exc
+            name = "OpenRouter" if self.kind == "openrouter" else "OpenAI"
+            raise LLMError(f"{name} API error: {exc}") from exc
 
         choice = response.choices[0]
         msg = choice.message
@@ -116,13 +158,32 @@ class OpenAIProvider:
             output_tokens=u.completion_tokens if u else 0,
             cache_read_tokens=cached,
         )
+        reported = _reported_cost(u)
+        if reported is not None:
+            usage = usage.model_copy(update={"cost_usd": reported})
+        else:
+            usage = priced(usage, self.model, local=self.local)
         return LLMResponse(
             text=text.strip(),
             tool_calls=calls,
-            usage=priced(usage, self.model, local=self.compatible),
+            usage=usage,
             stop_reason=choice.finish_reason,
-            model=self.model,
+            model=getattr(response, "model", None) or self.model,
         )
+
+
+def _reported_cost(usage: Any) -> float | None:
+    """OpenRouter puts the real charge for a request in ``usage.cost`` (US dollars)."""
+    if usage is None:
+        return None
+    cost = getattr(usage, "cost", None)
+    if cost is None:
+        extra = getattr(usage, "model_extra", None) or {}
+        cost = extra.get("cost")
+    try:
+        return float(cost) if cost is not None else None
+    except (TypeError, ValueError):
+        return None
 
 
 def _to_openai(message: Message) -> dict[str, Any]:

@@ -161,7 +161,11 @@ class RunManager:
 
 
 def _has_key(s: OttoSettings) -> bool:
-    env = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}.get(s.resolved_provider())
+    env = {
+        "anthropic": "ANTHROPIC_API_KEY",
+        "openai": "OPENAI_API_KEY",
+        "openrouter": "OPENROUTER_API_KEY",
+    }.get(s.resolved_provider())
     return env is None or bool(s.api_key or os.getenv(env))
 
 

@@ -13,10 +13,10 @@ def make_provider(settings: OttoSettings, *, model: str | None = None) -> LLMPro
         from otto.llm.anthropic_provider import AnthropicProvider
 
         return AnthropicProvider(settings, model=model)
-    if name in {"openai", "openai_compatible"}:
+    if name in {"openai", "openai_compatible", "openrouter"}:
         from otto.llm.openai_provider import OpenAIProvider
 
-        return OpenAIProvider(settings, model=model, compatible=name == "openai_compatible")
+        return OpenAIProvider(settings, model=model, kind=name)
     raise ValueError(f"Provider {name!r} must be constructed directly (e.g. ScriptedProvider).")
 
 
