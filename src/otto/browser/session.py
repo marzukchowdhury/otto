@@ -67,6 +67,29 @@ class BrowserSession:
     async def __aexit__(self, *exc: object) -> None:
         await self.close()
 
+    async def _launch(self) -> Any:
+        """Playwright's own Chromium, or an installed Chrome / Edge when that won't start.
+
+        Some Windows setups refuse to start the bundled build ("spawn UNKNOWN", a side-by-side
+        configuration error) while the Chrome or Edge already on the machine runs fine.
+        """
+        s = self.settings
+        opts: dict[str, Any] = {
+            "headless": s.headless,
+            "slow_mo": s.slow_mo_ms,
+            "args": ["--disable-blink-features=AutomationControlled"],
+        }
+        channels = [s.browser_channel] if s.browser_channel else [None, "chrome", "msedge"]
+        first: Exception | None = None
+        for channel in channels:
+            try:
+                return await self._pw.chromium.launch(**opts, **({"channel": channel} if channel else {}))
+            except PlaywrightError as exc:
+                first = first or exc
+                log.warning("browser %s wouldn't start: %s", channel or "chromium", str(exc).splitlines()[0])
+        assert first is not None
+        raise first
+
     async def start(self) -> None:
         s = self.settings
         self._pw = await async_playwright().start()
@@ -79,11 +102,7 @@ class BrowserSession:
                 else await self._browser.new_context()
             )
         else:
-            self._browser = await self._pw.chromium.launch(
-                headless=s.headless,
-                slow_mo=s.slow_mo_ms,
-                args=["--disable-blink-features=AutomationControlled"],
-            )
+            self._browser = await self._launch()
             self._context = await self._browser.new_context(
                 viewport={"width": s.viewport_width, "height": s.viewport_height},
                 locale=s.locale,

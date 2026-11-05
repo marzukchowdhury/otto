@@ -149,6 +149,11 @@ class OttoSettings(BaseSettings):
     # --- browser -------------------------------------------------------------
     headless: bool = True
     cdp_url: str | None = Field(None, description="Attach to an existing Chrome via CDP.")
+    browser_channel: str | None = Field(
+        None,
+        description="Use an installed browser instead of Playwright's Chromium: 'chrome' or "
+        "'msedge'. Left empty, Otto uses its own Chromium and falls back to these if it won't start.",
+    )
     viewport_width: int = 1280
     viewport_height: int = 800
     slow_mo_ms: int = 0
