@@ -97,9 +97,45 @@ class BrowserSession:
         assert first is not None
         raise first
 
+    async def _launch_profile(self, profile: Path) -> Any:
+        """A persistent context in Otto's own profile folder, with password saving off. None if
+        that profile is busy (another run has it open): the caller uses a throwaway one."""
+        s = self.settings
+        check_profile_dir(profile)
+        profile.mkdir(parents=True, exist_ok=True)
+        _no_password_saving(profile)
+        opts: dict[str, Any] = {
+            "headless": s.headless,
+            "slow_mo": s.slow_mo_ms,
+            "args": ["--disable-blink-features=AutomationControlled"],
+            "viewport": {"width": s.viewport_width, "height": s.viewport_height},
+            "locale": s.locale,
+            "accept_downloads": True,
+        }
+        channels = [s.browser_channel] if s.browser_channel else [None, "chrome", "msedge"]
+        for channel in channels:
+            try:
+                return await self._pw.chromium.launch_persistent_context(
+                    str(profile), **opts, **({"channel": channel} if channel else {})
+                )
+            except PlaywrightError as exc:
+                log.warning(
+                    "profile %s with %s wouldn't start: %s",
+                    profile.name,
+                    channel or "chromium",
+                    str(exc).splitlines()[0],
+                )
+        return None
+
     async def start(self) -> None:
         s = self.settings
         self._pw = await async_playwright().start()
+        if s.profile_dir and not s.cdp_url:
+            context = await self._launch_profile(Path(s.profile_dir))
+            if context is not None:
+                self._context = context
+                await self._finish_start()
+                return
         if s.cdp_url:
             self._browser = await self._pw.chromium.connect_over_cdp(s.cdp_url)
             self._attached = True
@@ -115,6 +151,10 @@ class BrowserSession:
                 locale=s.locale,
                 accept_downloads=True,
             )
+        await self._finish_start()
+
+    async def _finish_start(self) -> None:
+        s = self.settings
         ctx = self._context
         ctx.set_default_timeout(s.action_timeout_ms)
         ctx.set_default_navigation_timeout(s.navigation_timeout_ms)
@@ -428,3 +468,55 @@ def _fingerprint(url: str, elements: list[ElementInfo], text: str) -> str:
         h.update(f"{e.id}:{e.name}:{e.value}:{e.checked}".encode())
     h.update(text[:2000].encode())
     return h.hexdigest()[:16]
+
+
+def _everyday_profiles() -> list[Path]:
+    """Where Chrome, Edge and Chromium keep people's own profiles (cookies, saved passwords)."""
+    import os
+
+    roots = [os.environ.get("LOCALAPPDATA"), os.environ.get("APPDATA")]
+    names = [
+        Path("Google") / "Chrome" / "User Data",
+        Path("Google") / "Chrome Beta" / "User Data",
+        Path("Microsoft") / "Edge" / "User Data",
+        Path("Chromium") / "User Data",
+        Path("BraveSoftware") / "Brave-Browser" / "User Data",
+    ]
+    home = Path.home()
+    unix = [
+        home / ".config" / "google-chrome",
+        home / ".config" / "chromium",
+        home / "Library" / "Application Support" / "Google" / "Chrome",
+    ]
+    return [Path(r) / n for r in roots if r for n in names] + unix
+
+
+def check_profile_dir(profile: Path) -> None:
+    """Refuse a browser's everyday profile: Otto never runs in the user's own browser profile."""
+    target = Path(profile).resolve()
+    for everyday in _everyday_profiles():
+        try:
+            everyday = everyday.resolve()
+        except OSError:
+            continue
+        if target == everyday or everyday in target.parents:
+            raise ValueError(
+                f"{target} is a browser's own profile (cookies, saved passwords). Otto only runs "
+                "in a profile of its own."
+            )
+
+
+def _no_password_saving(profile: Path) -> None:
+    """The browser never offers to save a password or a card in Otto's profile."""
+    import json
+
+    prefs_path = profile / "Default" / "Preferences"
+    try:
+        prefs = json.loads(prefs_path.read_text(encoding="utf-8")) if prefs_path.exists() else {}
+    except (OSError, ValueError):
+        prefs = {}
+    prefs["credentials_enable_service"] = False
+    prefs.setdefault("profile", {})["password_manager_enabled"] = False
+    prefs.setdefault("autofill", {}).update({"profile_enabled": False, "credit_card_enabled": False})
+    prefs_path.parent.mkdir(parents=True, exist_ok=True)
+    prefs_path.write_text(json.dumps(prefs), encoding="utf-8")

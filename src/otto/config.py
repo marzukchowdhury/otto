@@ -184,6 +184,12 @@ class OttoSettings(BaseSettings):
         description="Use an installed browser instead of Playwright's Chromium: 'chrome' or "
         "'msedge'. Left empty, Otto uses its own Chromium and falls back to these if it won't start.",
     )
+    profile_dir: Path | None = Field(
+        None,
+        description="A browser profile of Otto's own, kept between runs (its cookies, so a site "
+        "it signed in to stays signed in). Never a browser's everyday profile: Chrome's, Edge's "
+        "or Chromium's own User Data folders are refused. Empty: a fresh throwaway profile each run.",
+    )
     viewport_width: int = 1280
     viewport_height: int = 800
     slow_mo_ms: int = 0
