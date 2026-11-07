@@ -94,6 +94,14 @@ class SafetyConfig(BaseModel):
         None, description="Only files inside this directory may be uploaded. None disables uploads."
     )
     max_type_chars: int = Field(5_000, ge=1)
+    auto_dismiss_consent: bool = Field(
+        True, description="Dismiss cookie / consent banners before the model sees the page."
+    )
+    consent_accept_fallback: bool = Field(
+        True,
+        description="Reject is always preferred. When a banner offers no way to reject, accept it "
+        "so it stops covering the page (False leaves such banners for the model).",
+    )
 
     _split = field_validator("allowed_domains", "blocked_domains", mode="before")(_split_csv)
 
@@ -101,13 +109,24 @@ class SafetyConfig(BaseModel):
 class AgentConfig(BaseModel):
     """Knobs for the agent loop itself."""
 
-    max_actions_per_step: int = Field(3, ge=1, le=10)
+    max_actions_per_step: int = Field(6, ge=1, le=10)
     history_window: int = Field(10, ge=1, description="Recent steps shown verbatim in each prompt.")
     max_elements: int = Field(
         160, ge=10, description="Interactive elements listed per observation."
     )
     page_text_chars: int = Field(
-        3_500, ge=200, description="Visible page text included per observation."
+        3_500, ge=200, description="Visible page text included when a screenshot is sent."
+    )
+    text_only_page_chars: int = Field(
+        9_000,
+        ge=200,
+        description="Visible page text included when the page is read as text (no screenshot).",
+    )
+    escalate_after_failures: int = Field(
+        2, ge=1, description="Failed or looping steps in a row before switching to strong_model."
+    )
+    escalation_steps: int = Field(
+        4, ge=1, description="How many steps strong_model drives before handing back."
     )
     replan_after_failures: int = Field(2, ge=1)
     loop_window: int = Field(
@@ -140,7 +159,18 @@ class OttoSettings(BaseSettings):
     base_url: str | None = None
     api_key: SecretStr | None = None
     effort: Effort = "medium"
-    vision: bool = Field(True, description="Send a labelled screenshot with every observation.")
+    vision: bool = Field(True, description="Allow sending labelled screenshots to the model.")
+    vision_mode: Literal["always", "auto"] = Field(
+        "auto",
+        description="'auto' reads mostly-text pages as text and sends a screenshot only when the "
+        "page is visual, has unlabelled controls, or the last action failed. 'always' sends one "
+        "every step.",
+    )
+    strong_model: str | None = Field(
+        "auto",
+        description="Stronger model that takes over after repeated failures or loops, then hands "
+        "back. 'auto' picks Sonnet when the main model is Haiku; empty disables escalation.",
+    )
     max_output_tokens: int = Field(16_000, ge=256)
     extraction_model: str | None = Field(
         None, description="Model for the extract tool. Defaults to the main model."
@@ -189,6 +219,10 @@ class OttoSettings(BaseSettings):
             file_secret_settings,
         )
 
+    def resolved_strong_model(self) -> str | None:
+        """The escalation model, or None when there is none (or it is the main model)."""
+        return resolve_strong_model(self.model, self.strong_model)
+
     @property
     def runs_dir(self) -> Path:
         return self.data_dir / "runs"
@@ -217,6 +251,19 @@ def infer_provider(
     if name.startswith(("gpt-", "o1", "o3", "o4", "chatgpt")):
         return "openai"
     return "openai_compatible" if base_url else "anthropic"
+
+
+def resolve_strong_model(model: str, strong: str | None) -> str | None:
+    """``"auto"``: a fast Claude model escalates to its Sonnet sibling, in the same spelling
+    (``claude-haiku-5-5`` -> ``claude-sonnet-5-5``, ``anthropic/claude-haiku-5.5`` ->
+    ``anthropic/claude-sonnet-5.5``). Anything else has no automatic escalation."""
+    if not strong:
+        return None
+    if strong == "auto":
+        if "claude-haiku" not in model.lower():
+            return None
+        strong = model.lower().replace("claude-haiku", "claude-sonnet")
+    return None if strong == model else strong
 
 
 def load_dotenv(path: Path | str = ".env") -> None:

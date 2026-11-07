@@ -13,6 +13,7 @@ from playwright.async_api import (
     BrowserContext,
     Dialog,
     Download,
+    Frame,
     Page,
     Playwright,
     Route,
@@ -31,6 +32,7 @@ log = logging.getLogger(__name__)
 _JS_DIR = Path(__file__).parent / "js"
 SNAPSHOT_JS = (_JS_DIR / "snapshot.js").read_text(encoding="utf-8")
 OVERLAY_JS = (_JS_DIR / "overlay.js").read_text(encoding="utf-8")
+CONSENT_JS = (_JS_DIR / "consent.js").read_text(encoding="utf-8")
 
 
 class BrowserSession:
@@ -55,7 +57,8 @@ class BrowserSession:
         self._page: Page | None = None
         self._notices: list[str] = []
         self._attached = False
-        self._consent_tried: set[str] = set()
+        self._consent_tried: dict[str, int] = {}
+        self._loading_waits: dict[str, int] = {}
         self._background: set[asyncio.Future[None]] = set()  # strong refs so tasks aren't GC'd
         self.last_observation: PageObservation | None = None
 
@@ -83,10 +86,14 @@ class BrowserSession:
         first: Exception | None = None
         for channel in channels:
             try:
-                return await self._pw.chromium.launch(**opts, **({"channel": channel} if channel else {}))
+                return await self._pw.chromium.launch(
+                    **opts, **({"channel": channel} if channel else {})
+                )
             except PlaywrightError as exc:
                 first = first or exc
-                log.warning("browser %s wouldn't start: %s", channel or "chromium", str(exc).splitlines()[0])
+                log.warning(
+                    "browser %s wouldn't start: %s", channel or "chromium", str(exc).splitlines()[0]
+                )
         assert first is not None
         raise first
 
@@ -242,28 +249,85 @@ class BrowserSession:
         except PlaywrightError:
             pass
 
-    async def dismiss_consent_banner(self, button: int | None = None) -> bool:
-        """Click the most privacy-preserving button on a cookie banner, if one is showing.
+    async def dismiss_consent_banner(self) -> bool:
+        """Dismiss a cookie / consent banner before the model ever sees the page.
 
-        Runs on every observation, however Otto arrived (navigate, link click, redirect).
-        Each banner is tried once per URL so a stubborn banner can't cause a loop.
+        Looks in every frame (some consent platforms live in an iframe) for a known CMP
+        button (OneTrust, Cookiebot, Didomi, Quantcast, Usercentrics, Sourcepoint, ...) or a
+        button whose text matches, inside something that is clearly a consent banner. Reject /
+        "necessary only" always wins; accept is used only when the banner offers no way to
+        reject and ``safety.consent_accept_fallback`` allows it. Each banner button is tried at
+        most twice per page so a stubborn banner can't cause a loop. Never raises.
         """
-        if button is None:
+        allow_accept = self.settings.safety.consent_accept_fallback
+        dismissed = False
+        for _ in range(2):  # a second layer sometimes appears after the first click
             try:
-                button = (await self.page.evaluate(SNAPSHOT_JS)).get("consent_button")
+                page = self.page
+                frames = [page.main_frame, *[f for f in page.frames if f != page.main_frame]][:20]
+            except (PlaywrightError, NavigationError):
+                return dismissed
+            results = await asyncio.gather(
+                *(_eval_quick(f, CONSENT_JS, allow_accept) for f in frames)
+            )
+            hit = next(((f, r) for f, r in zip(frames, results, strict=True) if r), None)
+            if hit is None:
+                return dismissed
+            frame, found = hit
+            key = f"{page.url}#{found.get('label')}"
+            self._consent_tried[key] = self._consent_tried.get(key, 0) + 1
+            if self._consent_tried[key] > 2:
+                return dismissed
+            target = frame.locator(f'[data-otto-consent="{found["token"]}"]').first
+            try:
+                await target.click(timeout=1500)
             except PlaywrightError:
-                return False
-        key = f"{self.page.url}#{button}"
-        if button is None or key in self._consent_tried:
-            return False
-        self._consent_tried.add(key)
+                try:
+                    await target.evaluate("el => el.click()", timeout=1000)
+                except PlaywrightError:
+                    return dismissed
+            dismissed = True
+            choice = (
+                "chose the privacy-preserving option"
+                if found.get("kind") == "reject"
+                else "accepted, because it offered no way to decline"
+            )
+            self._notices.append(f"Dismissed a cookie banner ({choice}: {found.get('label')!r}).")
+            await asyncio.sleep(0.3)
+        return dismissed
+
+    async def wait_for_loading_text(self, timeout_s: float = 2.5) -> None:
+        """If the page says it is still loading ("Loading news..."), give it a moment.
+
+        Saves a whole model turn spent on calling ``wait``. Bounded, and done at most twice
+        per URL so a page that always says "Loading" can't slow every step. Never raises.
+        """
         try:
-            await self.page.locator(f'[data-otto-id="{button}"]').first.click(timeout=2000)
-            self._notices.append("Dismissed a cookie banner (chose the privacy-preserving option).")
-            await asyncio.sleep(0.2)
-            return True
-        except PlaywrightError:
-            return False
+            page = self.page
+            url = page.url
+        except NavigationError:
+            return
+        if self._loading_waits.get(url, 0) >= 2:
+            return
+        # "Loading...", "Loading news…", "Loading results ..." (an ellipsis within a few words)
+        check = (
+            r"() => /\bloading\b[^.\n…]{0,40}(…|\.\.\.)/i"
+            r".test(document.body?.innerText || '')"
+        )
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout_s
+        waited = False
+        while True:
+            try:
+                loading = await page.evaluate(check)
+            except PlaywrightError:
+                return
+            if not loading or loop.time() >= deadline:
+                break
+            waited = True
+            await asyncio.sleep(0.25)
+        if waited:
+            self._loading_waits[url] = self._loading_waits.get(url, 0) + 1
 
     # ------------------------------------------------------------------ overlay
     async def overlay(self, method: str, *args: Any) -> None:
@@ -279,6 +343,9 @@ class BrowserSession:
     # ------------------------------------------------------------------ perception
     async def observe(self, *, screenshot: bool = True, max_text: int = 20_000) -> PageObservation:
         """Index the page and (optionally) take a set-of-marks screenshot."""
+        if self.settings.safety.auto_dismiss_consent:
+            await self.dismiss_consent_banner()
+        await self.wait_for_loading_text()
         page = self.page
         raw: dict[str, Any] = {}
         for attempt in range(3):  # the page may be mid-navigation
@@ -290,13 +357,6 @@ class BrowserSession:
                     raw = {"url": page.url, "title": "", "elements": [], "text": ""}
                 await asyncio.sleep(0.4 * (attempt + 1))
                 await self.settle(1500)
-        if raw.get("consent_button") is not None and await self.dismiss_consent_banner(
-            raw["consent_button"]
-        ):
-            try:
-                raw = await page.evaluate(SNAPSHOT_JS)
-            except PlaywrightError:
-                pass
 
         elements = [ElementInfo.model_validate(e) for e in raw.get("elements", [])]
         elements.sort(key=lambda e: (not e.in_viewport,))  # stable: on-screen first, DOM order kept
@@ -314,7 +374,7 @@ class BrowserSession:
             scroll_y=raw.get("scroll_y") or 0,
             scroll_height=raw.get("scroll_height") or 0,
             viewport_height=raw.get("viewport_height") or 0,
-            consent_button=raw.get("consent_button"),
+            visual_elements=raw.get("visual_elements") or 0,
             notices=self._drain_notices(),
             fingerprint=_fingerprint(raw.get("url", ""), elements, text),
         )
@@ -342,6 +402,14 @@ class BrowserSession:
     def _drain_notices(self) -> list[str]:
         notices, self._notices = self._notices, []
         return notices
+
+
+async def _eval_quick(frame: Frame, script: str, arg: Any, timeout: float = 1.5) -> Any:
+    """Evaluate in a frame, giving up quickly (ad iframes can be slow or detached)."""
+    try:
+        return await asyncio.wait_for(frame.evaluate(script, arg), timeout)
+    except (PlaywrightError, TimeoutError):
+        return None
 
 
 async def _safe_title(page: Page) -> str:

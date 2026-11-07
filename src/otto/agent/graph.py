@@ -18,6 +18,7 @@ Every route out of a node checks the budget, so a run can never silently overspe
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
@@ -29,8 +30,15 @@ from otto.agent import prompts
 from otto.agent.context import AgentContext
 from otto.agent.tools import PAGE_CHANGING, PLAN_TOOL, TOOLS, ToolBox
 from otto.errors import LLMError, StoppedByUserError
-from otto.llm.base import ImagePart, Message, TextPart
-from otto.types import ActionOutcome, RunResult, RunStatus, StepRecord, ToolCall
+from otto.llm.base import ImagePart, LLMProvider, Message, TextPart
+from otto.types import (
+    ActionOutcome,
+    PageObservation,
+    RunResult,
+    RunStatus,
+    StepRecord,
+    ToolCall,
+)
 
 log = logging.getLogger(__name__)
 
@@ -47,6 +55,8 @@ class AgentState(TypedDict, total=False):
     idle_turns: int
     last_signature: str
     repeat_count: int
+    recent_signatures: list[str]
+    escalated_steps: int  # steps left on the strong model
     needs_replan: bool
     final: dict[str, Any] | None
     halt: dict[str, str] | None  # {"status": RunStatus, "reason": str, "category": str}
@@ -59,13 +69,31 @@ def build_graph(ctx: AgentContext) -> Any:
 
     # ------------------------------------------------------------------ nodes
     async def plan_node(state: AgentState) -> AgentState:
+        # The plan is written in the background while Otto already looks at the page and
+        # takes its first step; it joins the prompt as soon as it is ready. That removes one
+        # full model round trip from the start of every run.
         await ctx.emit("status", message="Thinking about how to tackle this…")
-        steps = await _make_plan(ctx, state["task"], context=ctx.memories_text)
+        ctx.plan_task = asyncio.create_task(
+            _make_plan(ctx, state["task"], context=ctx.memories_text)
+        )
+        return {"plan": []}
+
+    async def collect_plan(state: AgentState, wait: bool = False) -> list[dict[str, Any]] | None:
+        """The background plan, once it is ready (None while it is still being written)."""
+        task = ctx.plan_task
+        if task is None or (not task.done() and not wait):
+            return None
+        ctx.plan_task = None
+        try:
+            steps = await task
+        except (LLMError, asyncio.CancelledError):
+            return None
+        if state.get("plan") or not steps:  # update_plan got there first
+            return None
         plan = [{"text": s, "status": "pending"} for s in steps]
-        if plan:
-            plan[0]["status"] = "in_progress"
+        plan[0]["status"] = "in_progress"
         await _save_plan(ctx, plan)
-        return {"plan": plan}
+        return plan
 
     async def observe_node(state: AgentState) -> AgentState:
         if ctx.controls.paused:
@@ -119,9 +147,25 @@ def build_graph(ctx: AgentContext) -> Any:
         warnings = list(state.get("warnings", []))
         if ctx.budget.should_wrap_up():
             warnings.append("Budget nearly used up. Wrap up now: call done with what you have.")
+        # Don't start a second step blind: from step 2 on, wait for the plan if it isn't in yet.
+        new_plan = await collect_plan(state, wait=ctx.budget.steps > 1)
+        plan = new_plan if new_plan is not None else state.get("plan", [])
+
+        # Text first: a mostly-text page is read from its text, which is faster and cheaper
+        # than a screenshot. The screenshot goes along when the page needs eyes.
+        stuck = state.get("consecutive_failures", 0) > 0 or state.get("repeat_count", 0) > 0
+        vision = (
+            ctx.settings.vision
+            and bool(obs.screenshot)
+            and _needs_screenshot(ctx.settings.vision_mode, obs, stuck=stuck)
+        )
+        escalated = state.get("escalated_steps", 0) > 0 and ctx.strong_llm is not None
+        llm = ctx.strong_llm if escalated and ctx.strong_llm is not None else ctx.llm
+        if escalated and state.get("escalated_steps") == cfg.escalation_steps:
+            await ctx.emit("status", message="This is tricky. Bringing in a stronger model…")
         text = prompts.step_prompt(
             task=state["task"],
-            plan=state.get("plan", []),
+            plan=plan,
             findings=state.get("findings", {}),
             history=state.get("history", []),
             observation=obs,
@@ -131,21 +175,32 @@ def build_graph(ctx: AgentContext) -> Any:
             budget_line=ctx.budget.status_line(),
             history_window=cfg.history_window,
             max_elements=cfg.max_elements,
-            page_text_chars=cfg.page_text_chars,
-            vision=ctx.settings.vision,
+            page_text_chars=cfg.page_text_chars if vision else cfg.text_only_page_chars,
+            vision=vision,
         )
         parts: list[TextPart | ImagePart] = [TextPart(text)]
-        if ctx.settings.vision and obs.screenshot:
+        if vision and obs.screenshot:
             parts.append(ImagePart(obs.screenshot, obs.screenshot_media_type))
 
         try:
-            response = await ctx.llm.complete(
+            response = await llm.complete(
                 system=system, messages=[Message("user", parts)], tools=TOOLS
             )
         except LLMError as exc:
-            step.error = str(exc)
-            ctx.store.record_step(ctx.run_id, step)
-            return {"halt": _halt(RunStatus.FAILED, str(exc), exc.category), "pending": []}
+            if llm is ctx.llm:
+                step.error = str(exc)
+                ctx.store.record_step(ctx.run_id, step)
+                return {"halt": _halt(RunStatus.FAILED, str(exc), exc.category), "pending": []}
+            log.warning("strong model failed, falling back to the main model: %s", exc)
+            ctx.strong_llm = None
+            try:
+                response = await ctx.llm.complete(
+                    system=system, messages=[Message("user", parts)], tools=TOOLS
+                )
+            except LLMError as exc2:
+                step.error = str(exc2)
+                ctx.store.record_step(ctx.run_id, step)
+                return {"halt": _halt(RunStatus.FAILED, str(exc2), exc2.category), "pending": []}
 
         ctx.last_response = response
         ctx.budget.record_usage(response.usage)
@@ -161,6 +216,10 @@ def build_graph(ctx: AgentContext) -> Any:
 
         # Warnings were shown once; user messages stay visible because they are standing instructions.
         update: AgentState = {"pending": [c.model_dump() for c in calls], "warnings": []}
+        if new_plan is not None:
+            update["plan"] = new_plan
+        if escalated:
+            update["escalated_steps"] = state.get("escalated_steps", 0) - 1
         if not calls:
             idle = state.get("idle_turns", 0) + 1
             update["idle_turns"] = idle
@@ -206,6 +265,7 @@ def build_graph(ctx: AgentContext) -> Any:
                     )
                 )
                 break
+            page_before, url_before = _page_and_url(ctx)
             outcome = await toolbox.execute(call)
             outcomes.append(outcome)
             await ctx.executor.send_frame()
@@ -231,6 +291,16 @@ def build_graph(ctx: AgentContext) -> Any:
                 final = effects["final"]
                 break
             if not outcome.ok or call.name in PAGE_CHANGING:
+                # A click that opened a menu or ticked a box leaves the page where it was:
+                # keep going with the batch instead of spending a whole model turn to look.
+                nxt = calls[i + 1] if i + 1 < len(calls) else None
+                if (
+                    outcome.ok
+                    and nxt is not None
+                    and call.name in SAME_PAGE_CAPABLE
+                    and await _still_on_same_page(ctx, page_before, url_before, nxt)
+                ):
+                    continue
                 if len(outcomes) < len(calls):
                     outcomes.append(
                         ActionOutcome(
@@ -254,17 +324,35 @@ def build_graph(ctx: AgentContext) -> Any:
         )
         fingerprint = ctx.observation.fingerprint if ctx.observation else ""
         signature = f"{fingerprint}|{signature}"
-        repeats = (
-            state.get("repeat_count", 0) + 1 if signature == state.get("last_signature") else 0
-        )
+        # Count repeats over the last few steps, not just back to back, so bouncing between
+        # two pages (A, B, A, B, ...) is caught as well as hammering the same button.
+        recent = list(state.get("recent_signatures", []))
+        repeats = recent.count(signature)
+        recent = [*recent, signature][-8:]
         warnings: list[str] = []
-        looping = repeats >= cfg.loop_window - 1
+        looping = final is None and repeats >= cfg.loop_window - 1
         if looping:
             warnings.append(
-                "You are repeating the same action on an unchanged page. Try a different approach."
+                "You are repeating actions you already took on pages you already saw. If your "
+                "findings answer the task, call done now; otherwise try a different approach."
+            )
+        elif final is None and repeats >= 1:
+            warnings.append(
+                "You already took this exact step on this exact page earlier. Don't re-check "
+                "what you already saved: if your findings answer the task, call done now."
             )
         if all_failed:
             warnings.append(f"Your last action failed ({real[-1].message[:200]}).")
+        escalate = (
+            final is None
+            and ctx.strong_llm is not None
+            and not state.get("escalated_steps")
+            and (failures >= cfg.escalate_after_failures or looping)
+        )
+        if escalate:
+            await ctx.emit(
+                "warning", message=f"Escalating to {ctx.strong_llm.model} for a few steps."
+            )
 
         step.actions = outcomes
         step.duration_ms = int((time.monotonic() - started) * 1000)
@@ -290,10 +378,13 @@ def build_graph(ctx: AgentContext) -> Any:
             "final": final,
             "consecutive_failures": failures,
             "last_signature": signature,
+            "recent_signatures": recent,
             "repeat_count": repeats,
             "warnings": warnings,
             "needs_replan": final is None and (failures >= cfg.replan_after_failures or looping),
         }
+        if escalate:
+            update["escalated_steps"] = cfg.escalation_steps
         if final is None and ctx.controls.stop_requested:
             update["halt"] = _halt(
                 RunStatus.STOPPED, "Stopped by the user.", StoppedByUserError.category
@@ -309,9 +400,14 @@ def build_graph(ctx: AgentContext) -> Any:
             f"{prompts.REPLAN_NOTE}\n\nCurrent plan:\n{prompts.render_plan(state.get('plan', []))}\n\n"
             f"Recent steps:\n{recent}\n\nFindings:\n{prompts.render_findings(state.get('findings', {}))}"
         )
-        steps = await _make_plan(ctx, state["task"], context=context)
+        steps = await _make_plan(ctx, state["task"], context=context, llm=ctx.strong_llm)
         if not steps:
-            return {"needs_replan": False, "consecutive_failures": 0, "repeat_count": 0}
+            return {
+                "needs_replan": False,
+                "consecutive_failures": 0,
+                "repeat_count": 0,
+                "recent_signatures": [],
+            }
         plan = [{"text": s, "status": "pending"} for s in steps]
         plan[0]["status"] = "in_progress"
         await _save_plan(ctx, plan)
@@ -320,6 +416,7 @@ def build_graph(ctx: AgentContext) -> Any:
             "needs_replan": False,
             "consecutive_failures": 0,
             "repeat_count": 0,
+            "recent_signatures": [],
             "warnings": [
                 *state.get("warnings", []),
                 "You have a revised plan. Take a different route than before.",
@@ -327,6 +424,9 @@ def build_graph(ctx: AgentContext) -> Any:
         }
 
     async def finish_node(state: AgentState) -> AgentState:
+        if ctx.plan_task is not None and not ctx.plan_task.done():
+            ctx.plan_task.cancel()  # a one-step run can finish before its plan is written
+        ctx.plan_task = None
         return {}
 
     # ------------------------------------------------------------------ routing
@@ -363,7 +463,9 @@ def build_graph(ctx: AgentContext) -> Any:
 
 
 # ---------------------------------------------------------------------- helpers
-async def _make_plan(ctx: AgentContext, task: str, *, context: str = "") -> list[str]:
+async def _make_plan(
+    ctx: AgentContext, task: str, *, context: str = "", llm: LLMProvider | None = None
+) -> list[str]:
     if ctx.budget.exceeded():
         return []
     prompt = f"Task: {task}"
@@ -372,7 +474,7 @@ async def _make_plan(ctx: AgentContext, task: str, *, context: str = "") -> list
     if context:
         prompt += f"\n\n{context}"
     try:
-        response = await ctx.llm.complete(
+        response = await (llm or ctx.llm).complete(
             system=prompts.PLANNER_SYSTEM,
             messages=[Message.user(prompt)],
             tools=[PLAN_TOOL],
@@ -391,6 +493,56 @@ async def _make_plan(ctx: AgentContext, task: str, *, context: str = "") -> list
             if line.strip()
         ]
     return [str(s).strip() for s in steps if str(s).strip()][:10]
+
+
+# Clicking or pressing a key *may* change the page; when it didn't, the batch goes on.
+SAME_PAGE_CAPABLE = {"click", "press_key"}
+
+
+def _needs_screenshot(mode: str, obs: PageObservation, *, stuck: bool) -> bool:
+    """Should this observation go to the model with a screenshot, or is the text enough?"""
+    if mode == "always" or stuck:  # something went wrong: let the model see the page
+        return True
+    if obs.visual_elements > 0:  # charts, maps, canvases, embedded frames, unlabelled images
+        return True
+    if len(obs.text.strip()) < 200:  # nearly no text: the page is mostly visual
+        return True
+    on_screen = [e for e in obs.elements if e.in_viewport]
+    unnamed = sum(1 for e in on_screen if not (e.name or e.placeholder or "").strip())
+    return bool(on_screen) and unnamed / len(on_screen) > 0.25  # icon-only controls
+
+
+def _page_and_url(ctx: AgentContext) -> tuple[Any, str]:
+    try:
+        page = ctx.browser.page
+        return page, page.url
+    except Exception:
+        return None, ""
+
+
+async def _still_on_same_page(
+    ctx: AgentContext, page_before: Any, url_before: str, nxt: ToolCall
+) -> bool:
+    """True when the last click left us on the same page and the next action can still run."""
+    if nxt.name in {"done", "ask_human", "update_plan"}:
+        return False  # look at the result before finishing or asking
+    page, url = _page_and_url(ctx)
+    if page is None or page is not page_before or url != url_before:
+        return False
+    element_id = nxt.arguments.get("element_id")
+    if element_id is None:
+        return nxt.name not in {"extract", "save_finding"}  # those need a fresh look
+    try:
+        return bool(
+            await page.evaluate(
+                """(id) => { const el = document.querySelector(`[data-otto-id="${id}"]`);
+                if (!el) return false; const r = el.getBoundingClientRect();
+                return r.width > 1 && r.height > 1; }""",
+                int(element_id),
+            )
+        )
+    except Exception:
+        return False
 
 
 async def _save_plan(ctx: AgentContext, plan: list[dict[str, Any]]) -> None:

@@ -233,7 +233,7 @@ PLAN_TOOL = ToolSpec(
             "steps": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "3-8 concrete steps.",
+                "description": "2-8 concrete steps, as few as the task needs.",
             }
         },
         "required": ["steps"],

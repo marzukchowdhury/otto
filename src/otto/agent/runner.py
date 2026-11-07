@@ -44,11 +44,13 @@ class Otto:
         *,
         llm: LLMProvider | None = None,
         extraction_llm: LLMProvider | None = None,
+        strong_llm: LLMProvider | None = None,
         controls: RunControls | None = None,
     ) -> None:
         self.settings = settings or OttoSettings()
         self._llm = llm
         self._extraction_llm = extraction_llm
+        self._strong_llm = strong_llm
         self.controls = controls or RunControls(confirm_policy=self.settings.safety.confirm_policy)
         self.store = TrajectoryStore(self.settings.db_path, self.settings.runs_dir)
         self.memory = MemoryStore(self.settings.db_path)
@@ -68,6 +70,12 @@ class Otto:
         extraction = self._extraction_llm or (
             make_provider(s, model=s.extraction_model) if s.extraction_model else llm
         )
+        strong = self._strong_llm
+        if strong is None and self._llm is None and (name := s.resolved_strong_model()):
+            try:
+                strong = make_provider(s, model=name)
+            except Exception as exc:  # escalation is a bonus; never fail the run over it
+                log.warning("no escalation model (%s): %s", name, exc)
         self.controls.confirm_policy = s.safety.confirm_policy
 
         run_id = new_run_id()
@@ -97,6 +105,7 @@ class Otto:
                 memory=self.memory,
                 run_dir=run_dir,
                 memories_text=memories,
+                strong_llm=strong,
             )
             if self.controls.want_frames:
 

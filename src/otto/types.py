@@ -90,7 +90,12 @@ class PageObservation(BaseModel):
     viewport_height: float = 0
     fingerprint: str = ""
     notices: list[str] = Field(default_factory=list, description="Dialogs, downloads, new tabs...")
-    consent_button: int | None = Field(None, description="Privacy-preserving cookie-banner button.")
+    consent_button: int | None = Field(
+        None, description="Unused: banners are now dismissed before observing."
+    )
+    visual_elements: int = Field(
+        0, description="Unlabelled canvases, frames, videos and big images in the viewport."
+    )
     screenshot: bytes | None = Field(default=None, exclude=True, repr=False)
     screenshot_media_type: str = "image/jpeg"
     screenshot_path: str | None = None

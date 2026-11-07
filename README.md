@@ -6,7 +6,7 @@
 
 Playwright · LangGraph · Claude / GPT-4o / local models · budgets and guardrails · replayable trajectories · eval harness
 
-[![CI](https://img.shields.io/badge/tests-41%20passing-2ea44f)](#testing)
+[![CI](https://img.shields.io/badge/tests-47%20passing-2ea44f)](#testing)
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776ab)
 ![License](https://img.shields.io/badge/license-MIT-7c3aed)
 
@@ -335,12 +335,14 @@ Environment variables use the `OTTO_` prefix and `__` for nesting. See [`otto.ex
 |---|---|---|
 | `model` | `claude-opus-5-5` | Also `claude-sonnet-5-5`, `claude-haiku-5-5`, `gpt-4o`, any OpenRouter id (`anthropic/claude-haiku-5.5`), or a local model |
 | `effort` | `medium` | Claude 5.x reasoning effort: `low` … `max` |
-| `vision` | `true` | Send the set-of-marks screenshot with each step |
+| `vision` / `vision_mode` | `true` / `auto` | `auto` reads mostly-text pages as text and adds the set-of-marks screenshot only for visual pages, unlabelled controls or after a failure; `always` sends it every step |
+| `strong_model` | `auto` | Takes over for a few steps after repeated failures or a loop. `auto` escalates Haiku to Sonnet; empty turns it off |
 | `headless` | `true` | `--headed` to watch the real window |
 | `budget.max_steps` / `max_cost_usd` / `max_tokens` / `max_wall_time_s` | 40 / 1.50 / 1.5M / 900 | Per run |
 | `safety.allowed_domains` / `blocked_domains` | any / banking, PayPal, .gov | Glob patterns like `*.example.com` |
 | `safety.confirm_policy` | `ask` | `ask`, `allow` or `deny` |
-| `agent.max_actions_per_step` | 3 | Batch size per model call |
+| `agent.max_actions_per_step` | 6 | Batch size per model call. A click that stays on the same page no longer ends the batch |
+| `safety.auto_dismiss_consent` / `consent_accept_fallback` | `true` / `true` | Cookie banners are dismissed before the model sees the page (reject or necessary-only first, accept only when there is no way to decline) |
 | `memory.enabled` / `scope` | `true` / `default` | Long-term memory namespace |
 
 ## Project layout
@@ -348,7 +350,7 @@ Environment variables use the `OTTO_` prefix and `__` for nesting. See [`otto.ex
 ```
 src/otto/
   agent/        graph.py (LangGraph loop) · tools.py · prompts.py · runner.py · context.py
-  browser/      session.py (Playwright) · actions.py (fallbacks) · js/snapshot.js · js/overlay.js
+  browser/      session.py (Playwright) · actions.py (fallbacks) · js/snapshot.js · js/consent.js · js/overlay.js
   llm/          anthropic_provider.py · openai_provider.py · scripted.py · pricing.py
   core/         budget.py · retry.py · guardrails.py · controls.py
   storage/      trajectory.py · memory.py (SQLite, FTS5)

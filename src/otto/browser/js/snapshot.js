@@ -111,22 +111,17 @@
     elements.push(info);
   }
 
-  // Cookie / consent banners: find the most privacy-preserving button, if any.
-  let consent = null;
-  const consentBox = /(cookie|consent|gdpr|privacy-banner|onetrust|cmp)/i;
-  const prefer = [/reject all/i, /decline/i, /only necessary|necessary only|essential only/i, /reject/i, /no,? thanks/i, /close/i];
-  const candidates = elements.filter((e) => {
-    const el = document.querySelector(`[data-otto-id="${e.id}"]`);
-    let node = el;
-    for (let i = 0; node && i < 8; i++, node = node.parentElement) {
-      if (consentBox.test((node.id || "") + " " + (node.className?.toString() || "") + " " + (node.getAttribute?.("aria-label") || ""))) return true;
-    }
-    return false;
+  // Things only a screenshot can show (charts, maps, canvases, embedded frames, big images).
+  // Otto sends the model a screenshot when the page relies on these.
+  let visual = 0;
+  document.querySelectorAll("canvas, iframe, video, svg, img").forEach((el) => {
+    if (isOverlay(el)) return;
+    const r = el.getBoundingClientRect();
+    if (r.width < 120 || r.height < 80) return;
+    if (r.bottom <= 0 || r.top >= vh) return;
+    if (el.tagName === "IMG" && (el.getAttribute("alt") || "").trim()) return;
+    visual += 1;
   });
-  for (const pattern of prefer) {
-    const hit = candidates.find((e) => pattern.test(e.name));
-    if (hit) { consent = hit.id; break; }
-  }
 
   return {
     url: location.href,
@@ -136,6 +131,6 @@
     scroll_y: window.scrollY,
     scroll_height: document.documentElement.scrollHeight,
     viewport_height: vh,
-    consent_button: consent,
+    visual_elements: visual,
   };
 })();
