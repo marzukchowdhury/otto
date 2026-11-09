@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from playwright.async_api import (
     Browser,
@@ -33,6 +35,15 @@ _JS_DIR = Path(__file__).parent / "js"
 SNAPSHOT_JS = (_JS_DIR / "snapshot.js").read_text(encoding="utf-8")
 OVERLAY_JS = (_JS_DIR / "overlay.js").read_text(encoding="utf-8")
 CONSENT_JS = (_JS_DIR / "consent.js").read_text(encoding="utf-8")
+
+
+# Interstitials that mean "no automated browsers": Cloudflare, Akamai, PerimeterX and the like.
+BOT_CHECK = re.compile(
+    r"just a moment\.\.\.|performing security verification|verify(ing)? you are (a )?human|"
+    r"checking (if the site connection is secure|your browser)|attention required! \| cloudflare|"
+    r"press (and|&) hold|are you a robot|access denied.{0,40}(reference|akamai)",
+    re.IGNORECASE,
+)
 
 
 async def _profile_released(profile: Path, wait_s: float = 5.0) -> bool:
@@ -76,6 +87,7 @@ class BrowserSession:
         self._attached = False
         self._consent_tried: dict[str, int] = {}
         self._loading_waits: dict[str, int] = {}
+        self._bot_checks: dict[str, int] = {}  # host -> how many times its bot check was seen
         self._background: set[asyncio.Future[None]] = set()  # strong refs so tasks aren't GC'd
         self.last_observation: PageObservation | None = None
 
@@ -416,6 +428,27 @@ class BrowserSession:
             pass
 
     # ------------------------------------------------------------------ perception
+    def _bot_check_notice(self, url: str, title: str, text: str) -> str:
+        """A site's bot check ("Just a moment...", "Performing security verification") is the
+        site saying no to automated browsers. Otto doesn't try to get past it, and waiting on it
+        only burns minutes, so say so at once: go elsewhere or finish."""
+        if not BOT_CHECK.search(f"{title}\n{text[:1500]}"):
+            return ""
+        host = urlparse(url).hostname or url
+        seen = self._bot_checks.get(host, 0) + 1
+        self._bot_checks[host] = seen
+        if seen == 1:
+            return (
+                f"BOT_CHECK: {host} is showing a bot check, so it doesn't let automated browsers "
+                "in. Don't wait, reload or retry it. Get the answer from another site (search for "
+                "it, or a trustworthy listing), or if nothing else will do, finish and say plainly "
+                "that this site blocks automated browsers."
+            )
+        return (
+            f"BOT_CHECK again on {host}: stop using this site now. Use another source or finish "
+            "with what you have."
+        )
+
     async def observe(self, *, screenshot: bool = True, max_text: int = 20_000) -> PageObservation:
         """Index the page and (optionally) take a set-of-marks screenshot."""
         if self.settings.safety.auto_dismiss_consent:
@@ -440,6 +473,7 @@ class BrowserSession:
             for i, p in enumerate(self.pages)
         ]
         text = (raw.get("text") or "")[:max_text]
+        bot_check = self._bot_check_notice(raw.get("url") or page.url, raw.get("title") or "", text)
         obs = PageObservation(
             url=raw.get("url") or page.url,
             title=raw.get("title") or "",
@@ -450,7 +484,7 @@ class BrowserSession:
             scroll_height=raw.get("scroll_height") or 0,
             viewport_height=raw.get("viewport_height") or 0,
             visual_elements=raw.get("visual_elements") or 0,
-            notices=self._drain_notices(),
+            notices=[*self._drain_notices(), *([bot_check] if bot_check else [])],
             fingerprint=_fingerprint(raw.get("url", ""), elements, text),
         )
         if screenshot:

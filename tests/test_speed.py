@@ -130,3 +130,18 @@ async def test_loading_placeholders_get_a_moment_before_observing(settings):
         await browser.page.set_content(html)
         obs = await browser.observe(screenshot=False)
     assert "River data out" in obs.text
+
+
+def test_a_bot_check_says_go_elsewhere_once_then_stop() -> None:
+    from otto.browser.session import BrowserSession
+    from otto.config import OttoSettings
+    from otto.core.guardrails import Guardrails
+
+    s = OttoSettings()
+    b = BrowserSession(s, Guardrails(s.safety))
+    url = "https://www.vpl.ca/locations/central-library"
+    first = b._bot_check_notice(url, "Just a moment...", "Performing security verification")
+    assert first.startswith("BOT_CHECK: www.vpl.ca") and "another site" in first
+    again = b._bot_check_notice(url, "Just a moment...", "")
+    assert again.startswith("BOT_CHECK again")
+    assert b._bot_check_notice(url, "Central Library | VPL", "Hours: 9:30 to 8:30") == ""
