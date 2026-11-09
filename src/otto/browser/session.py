@@ -35,6 +35,23 @@ OVERLAY_JS = (_JS_DIR / "overlay.js").read_text(encoding="utf-8")
 CONSENT_JS = (_JS_DIR / "consent.js").read_text(encoding="utf-8")
 
 
+async def _profile_released(profile: Path, wait_s: float = 5.0) -> bool:
+    """Wait (up to ``wait_s``) until no browser holds the profile: Chrome keeps ``lockfile`` open
+    while it runs, so it can't be removed until it has really exited. True when it's free."""
+    lock = profile / "lockfile"
+    deadline = asyncio.get_running_loop().time() + wait_s
+    while True:
+        try:
+            lock.unlink()
+            return True
+        except FileNotFoundError:
+            return True
+        except OSError:
+            if asyncio.get_running_loop().time() > deadline:
+                return False
+            await asyncio.sleep(0.2)
+
+
 class BrowserSession:
     """Owns one browser context and tracks the active tab.
 
@@ -131,11 +148,25 @@ class BrowserSession:
         s = self.settings
         self._pw = await async_playwright().start()
         if s.profile_dir and not s.cdp_url:
+            await _profile_released(Path(s.profile_dir), wait_s=1.5)  # another run may hold it
             context = await self._launch_profile(Path(s.profile_dir))
             if context is not None:
                 self._context = context
-                await self._finish_start()
-                return
+                try:
+                    await self._finish_start()
+                    await asyncio.sleep(0.15)
+                    if self._page is not None and not self._page.is_closed():
+                        return
+                except PlaywrightError as exc:
+                    log.warning("profile browser closed as it opened: %s", str(exc).splitlines()[0])
+                # It opened into a browser that was still closing (the last run's) and went down
+                # with it: no tab left. Use a throwaway profile for this run instead.
+                log.warning("profile browser has no tab; using a throwaway one")
+                try:
+                    await context.close()
+                except PlaywrightError:
+                    pass
+                self._context = self._page = None
         if s.cdp_url:
             self._browser = await self._pw.chromium.connect_over_cdp(s.cdp_url)
             self._attached = True
@@ -168,6 +199,7 @@ class BrowserSession:
         self._notices.clear()  # the initial tab is not news
 
     async def close(self) -> None:
+        persistent = self._browser is None and not self._attached and self._context is not None
         try:
             if self._context and not self._attached:
                 await self._context.close()
@@ -179,6 +211,9 @@ class BrowserSession:
             if self._pw:
                 await self._pw.stop()
             self._pw = self._browser = self._context = self._page = None
+        if persistent and self.settings.profile_dir:
+            # Chrome lingers a moment after it says it closed; the next run must not open into it.
+            await _profile_released(Path(self.settings.profile_dir))
 
     # ------------------------------------------------------------------ pages and tabs
     @property
