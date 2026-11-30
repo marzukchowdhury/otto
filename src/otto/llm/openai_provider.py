@@ -123,6 +123,16 @@ class OpenAIProvider:
         if self.kind == "openrouter":
             # Ask OpenRouter to report what this request actually cost.
             req["extra_body"] = {"usage": {"include": True}}
+            if self.model.startswith("anthropic/") and system:
+                # Claude through OpenRouter caches nothing unless a breakpoint says where the
+                # unchanging part ends. The tools and the system prompt are the same on every
+                # call of a run (measured: 51,000 tokens of them, read afresh and paid for in
+                # full each time), so the breakpoint goes on the system prompt, which caches
+                # both. A cached read costs a tenth, and the reply starts sooner.
+                req["messages"][0] = {
+                    "role": "system",
+                    "content": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
+                }
 
         async def call() -> Any:
             return await self.client.chat.completions.create(**req)
