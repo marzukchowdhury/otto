@@ -147,3 +147,32 @@ def test_openrouter_routing_pricing_and_reported_cost():
     assert _reported_cost(SimpleNamespace(cost=0.00123)) == 0.00123
     assert _reported_cost(SimpleNamespace(model_extra={"cost": "0.5"})) == 0.5
     assert _reported_cost(SimpleNamespace(model_extra={})) is None
+
+
+def test_extra_headers_come_from_the_environment_and_only_plain_ones(monkeypatch):
+    """An app whose own server stands in for OpenRouter can have every request say something
+    about the caller (OTTO_EXTRA_HEADERS). Nothing set there can replace the key or the host."""
+    from otto.llm.openai_provider import OpenAIProvider, extra_headers
+
+    monkeypatch.delenv("OTTO_EXTRA_HEADERS", raising=False)
+    assert extra_headers() == {}
+    monkeypatch.setenv("OTTO_EXTRA_HEADERS", "not json")
+    assert extra_headers() == {}
+    monkeypatch.setenv("OTTO_EXTRA_HEADERS", '["a list"]')
+    assert extra_headers() == {}
+    monkeypatch.setenv(
+        "OTTO_EXTRA_HEADERS",
+        '{"X-App-Version": "1.2.3", "Authorization": "Bearer stolen", "Host": "evil.example.com",'
+        ' "Bad Name": "x", "X-Number": 5, "X-Empty": "", "X-Split": "a\\r\\nInjected: 1"}',
+    )
+    assert extra_headers() == {"X-App-Version": "1.2.3"}
+    provider = OpenAIProvider(
+        OttoSettings(provider="openrouter", model="anthropic/claude-haiku-5.5", api_key="sk-or-test"),
+        kind="openrouter",
+    )
+    sent = provider.client.default_headers
+    assert sent["X-App-Version"] == "1.2.3" and sent["X-Title"] == "Otto"
+    assert provider.client.api_key == "sk-or-test" and "stolen" not in str(dict(sent))
+    # Other providers send nothing extra.
+    plain = OpenAIProvider(OttoSettings(provider="openai", model="gpt-4o", api_key="sk-test"), kind="openai")
+    assert "X-App-Version" not in plain.client.default_headers
