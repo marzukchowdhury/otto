@@ -93,7 +93,8 @@
     const info = {
       id: Number(id), tag, role: roleOf(el), name: labelFor(el), type,
       placeholder: el.getAttribute("placeholder"),
-      href: tag === "a" ? el.href : null,
+      // An SVG link's href is an object (SVGAnimatedString), not text.
+      href: tag === "a" ? (typeof el.href === "string" ? el.href : el.getAttribute("href")) : null,
       disabled: !!el.disabled || el.getAttribute("aria-disabled") === "true",
       sensitive,
       in_viewport: rect.bottom > 0 && rect.right > 0 && rect.top < vh && rect.left < vw,

@@ -145,3 +145,23 @@ def test_a_bot_check_says_go_elsewhere_once_then_stop() -> None:
     again = b._bot_check_notice(url, "Just a moment...", "")
     assert again.startswith("BOT_CHECK again")
     assert b._bot_check_notice(url, "Central Library | VPL", "Hours: 9:30 to 8:30") == ""
+
+
+@pytest.mark.browser
+async def test_a_page_with_svg_links_still_reads(settings):
+    """Live, 6 December: an SVG <a> (its href is an object, not text) stopped a whole booking."""
+    html = """<p>Clinic hours</p><svg width="200" height="60"><a href="/book"><text x="10" y="30">Book now</text></a></svg>
+<a href="/contact">Contact</a>"""
+    async with BrowserSession(settings, Guardrails(settings.safety)) as browser:
+        await browser.page.set_content(html)
+        obs = await browser.observe(screenshot=False)
+    links = {e.name: e.href for e in obs.elements if e.role == "link"}
+    assert links.get("Contact", "").endswith("/contact")
+    assert links.get("Book now") == "/book"
+
+
+def test_an_element_with_an_odd_field_is_kept_and_a_broken_one_left_out() -> None:
+    from otto.types import read_elements
+
+    got = read_elements([{"id": 1, "tag": "a", "name": "Book", "href": {}}, {"id": "x", "tag": None}])
+    assert [(e.id, e.href) for e in got] == [(1, None)]
