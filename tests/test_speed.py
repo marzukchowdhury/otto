@@ -163,5 +163,7 @@ async def test_a_page_with_svg_links_still_reads(settings):
 def test_an_element_with_an_odd_field_is_kept_and_a_broken_one_left_out() -> None:
     from otto.types import read_elements
 
-    got = read_elements([{"id": 1, "tag": "a", "name": "Book", "href": {}}, {"id": "x", "tag": None}])
+    got = read_elements(
+        [{"id": 1, "tag": "a", "name": "Book", "href": {}}, {"id": "x", "tag": None}]
+    )
     assert [(e.id, e.href) for e in got] == [(1, None)]

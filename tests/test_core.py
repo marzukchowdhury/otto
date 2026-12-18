@@ -167,14 +167,18 @@ def test_extra_headers_come_from_the_environment_and_only_plain_ones(monkeypatch
     )
     assert extra_headers() == {"X-App-Version": "1.2.3"}
     provider = OpenAIProvider(
-        OttoSettings(provider="openrouter", model="anthropic/claude-haiku-5.5", api_key="sk-or-test"),
+        OttoSettings(
+            provider="openrouter", model="anthropic/claude-haiku-5.5", api_key="sk-or-test"
+        ),
         kind="openrouter",
     )
     sent = provider.client.default_headers
     assert sent["X-App-Version"] == "1.2.3" and sent["X-Title"] == "Otto"
     assert provider.client.api_key == "sk-or-test" and "stolen" not in str(dict(sent))
     # Other providers send nothing extra.
-    plain = OpenAIProvider(OttoSettings(provider="openai", model="gpt-4o", api_key="sk-test"), kind="openai")
+    plain = OpenAIProvider(
+        OttoSettings(provider="openai", model="gpt-4o", api_key="sk-test"), kind="openai"
+    )
     assert "X-App-Version" not in plain.client.default_headers
 
 
@@ -189,7 +193,11 @@ def test_openrouter_no_training_asks_only_for_providers_that_keep_nothing(no_tra
 
     provider = OpenAIProvider(
         OttoSettings(
-            _env_file=None, provider="openrouter", model="anthropic/claude-haiku-5.5", api_key="sk-or-test", no_training=no_training
+            _env_file=None,
+            provider="openrouter",
+            model="anthropic/claude-haiku-5.5",
+            api_key="sk-or-test",
+            no_training=no_training,
         ),
         kind="openrouter",
     )
@@ -204,4 +212,6 @@ def test_openrouter_no_training_asks_only_for_providers_that_keep_nothing(no_tra
         asyncio.run(provider.complete(system="s", messages=[Message("user", [TextPart("hi")])]))
     body = sent["extra_body"]
     assert body["usage"] == {"include": True}
-    assert body.get("provider") == ({"data_collection": "deny", "zdr": True} if no_training else None)
+    assert body.get("provider") == (
+        {"data_collection": "deny", "zdr": True} if no_training else None
+    )

@@ -586,6 +586,8 @@ def _no_password_saving(profile: Path) -> None:
         prefs = {}
     prefs["credentials_enable_service"] = False
     prefs.setdefault("profile", {})["password_manager_enabled"] = False
-    prefs.setdefault("autofill", {}).update({"profile_enabled": False, "credit_card_enabled": False})
+    prefs.setdefault("autofill", {}).update(
+        {"profile_enabled": False, "credit_card_enabled": False}
+    )
     prefs_path.parent.mkdir(parents=True, exist_ok=True)
     prefs_path.write_text(json.dumps(prefs), encoding="utf-8")

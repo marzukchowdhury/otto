@@ -160,7 +160,9 @@ class OpenAIProvider:
                 # both. A cached read costs a tenth, and the reply starts sooner.
                 req["messages"][0] = {
                     "role": "system",
-                    "content": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
+                    "content": [
+                        {"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}
+                    ],
                 }
 
         async def call() -> Any:
