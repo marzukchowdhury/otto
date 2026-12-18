@@ -150,6 +150,8 @@ class OpenAIProvider:
         if self.kind == "openrouter":
             # Ask OpenRouter to report what this request actually cost.
             req["extra_body"] = {"usage": {"include": True}}
+            if self.settings.no_training:
+                req["extra_body"]["provider"] = {"data_collection": "deny", "zdr": True}
             if self.model.startswith("anthropic/") and system:
                 # Claude through OpenRouter caches nothing unless a breakpoint says where the
                 # unchanging part ends. The tools and the system prompt are the same on every

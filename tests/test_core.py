@@ -176,3 +176,32 @@ def test_extra_headers_come_from_the_environment_and_only_plain_ones(monkeypatch
     # Other providers send nothing extra.
     plain = OpenAIProvider(OttoSettings(provider="openai", model="gpt-4o", api_key="sk-test"), kind="openai")
     assert "X-App-Version" not in plain.client.default_headers
+
+
+@pytest.mark.parametrize("no_training", [False, True])
+def test_openrouter_no_training_asks_only_for_providers_that_keep_nothing(no_training):
+    """With no_training on, every OpenRouter request carries data_collection: deny and zdr, so it is
+    only routed to providers that don't store or train on what they are sent. Off, nothing
+    about routing is sent and OpenRouter's own default applies."""
+    import asyncio
+
+    from otto.llm.openai_provider import OpenAIProvider
+
+    provider = OpenAIProvider(
+        OttoSettings(
+            _env_file=None, provider="openrouter", model="anthropic/claude-haiku-5.5", api_key="sk-or-test", no_training=no_training
+        ),
+        kind="openrouter",
+    )
+    sent: dict = {}
+
+    async def create(**req):
+        sent.update(req)
+        raise RuntimeError("stop here: only the request matters")
+
+    provider.client.chat.completions.create = create
+    with pytest.raises(RuntimeError, match="stop here"):
+        asyncio.run(provider.complete(system="s", messages=[Message("user", [TextPart("hi")])]))
+    body = sent["extra_body"]
+    assert body["usage"] == {"include": True}
+    assert body.get("provider") == ({"data_collection": "deny", "zdr": True} if no_training else None)

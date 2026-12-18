@@ -159,6 +159,12 @@ class OttoSettings(BaseSettings):
     base_url: str | None = None
     api_key: SecretStr | None = None
     effort: Effort = "medium"
+    no_training: bool = Field(
+        False,
+        description="OpenRouter only: route requests only to providers that don't store what "
+        "they are sent or train on it (OpenRouter's data_collection: deny, and zdr: only providers that keep nothing). Off by default, "
+        "because some models have no such provider.",
+    )
     vision: bool = Field(True, description="Allow sending labelled screenshots to the model.")
     vision_mode: Literal["always", "auto"] = Field(
         "auto",
