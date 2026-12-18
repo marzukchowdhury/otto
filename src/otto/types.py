@@ -6,7 +6,7 @@ import time
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
 # --------------------------------------------------------------------------- perception
 
@@ -40,6 +40,21 @@ class ElementInfo(BaseModel):
     error: str | None = None
     in_viewport: bool = True
     bbox: BBox | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _odd_text_dropped(cls, data: Any) -> Any:
+        """A page can hand back an object where text belongs (an SVG link's href is one);
+        that one detail is dropped rather than the whole page failing to read."""
+        if isinstance(data, dict):
+            data = dict(data)
+            for key in ("type", "value", "placeholder", "href", "error"):
+                if data.get(key) is not None and not isinstance(data[key], str):
+                    data[key] = None
+            for key in ("role", "name"):
+                if data.get(key) is not None and not isinstance(data[key], str):
+                    data[key] = ""
+        return data
 
     def describe(self) -> str:
         """Compact single-line rendering used in prompts, e.g. ``[4] button "Sign in"``."""
@@ -75,6 +90,17 @@ class TabInfo(BaseModel):
     url: str
     title: str
     active: bool
+
+
+def read_elements(raw: list[Any]) -> list[ElementInfo]:
+    """The page's elements; one the model can't read is left out, never the whole page."""
+    elements: list[ElementInfo] = []
+    for item in raw:
+        try:
+            elements.append(ElementInfo.model_validate(item))
+        except ValidationError:
+            continue
+    return elements
 
 
 class PageObservation(BaseModel):

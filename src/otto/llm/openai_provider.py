@@ -56,6 +56,32 @@ def is_local_url(url: str | None) -> bool:
     return host in _LOCAL_HOSTS or host.endswith(".localhost")
 
 
+_HEADER_NAME = re.compile(r"^[A-Za-z0-9-]{1,64}$")
+
+
+def extra_headers() -> dict[str, str]:
+    """``OTTO_EXTRA_HEADERS``: a JSON object of HTTP headers to add to every request, for an
+    app whose own server stands in for OpenRouter and wants to know something about the caller
+    (its version, say). Anything that isn't a plain name and a short printable value is left
+    out, and so are the headers that carry the key or say where the request goes."""
+    try:
+        raw = json.loads(os.getenv("OTTO_EXTRA_HEADERS") or "{}")
+    except ValueError:
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, str] = {}
+    for name, value in list(raw.items())[:8]:
+        if not isinstance(name, str) or not isinstance(value, str):
+            continue
+        if not _HEADER_NAME.match(name) or name.lower() in {"authorization", "host", "cookie"}:
+            continue
+        if not value or len(value) > 200 or not value.isprintable():
+            continue
+        out[name] = value
+    return out
+
+
 class OpenAIProvider:
     def __init__(
         self,
@@ -89,6 +115,7 @@ class OpenAIProvider:
             kwargs["default_headers"] = {
                 "X-Title": "Otto",
                 "HTTP-Referer": "https://github.com/marzukchowdhury/otto",
+                **extra_headers(),
             }
         self.client = openai.AsyncOpenAI(**kwargs)
 
@@ -123,6 +150,8 @@ class OpenAIProvider:
         if self.kind == "openrouter":
             # Ask OpenRouter to report what this request actually cost.
             req["extra_body"] = {"usage": {"include": True}}
+            if self.settings.no_training:
+                req["extra_body"]["provider"] = {"data_collection": "deny", "zdr": True}
             if self.model.startswith("anthropic/") and system:
                 # Claude through OpenRouter caches nothing unless a breakpoint says where the
                 # unchanging part ends. The tools and the system prompt are the same on every
@@ -131,7 +160,9 @@ class OpenAIProvider:
                 # both. A cached read costs a tenth, and the reply starts sooner.
                 req["messages"][0] = {
                     "role": "system",
-                    "content": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
+                    "content": [
+                        {"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}
+                    ],
                 }
 
         async def call() -> Any:

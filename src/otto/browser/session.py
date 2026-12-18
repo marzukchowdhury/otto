@@ -28,7 +28,7 @@ from otto.config import OttoSettings
 from otto.core.guardrails import Guardrails
 from otto.core.retry import retry_async
 from otto.errors import NavigationError
-from otto.types import ElementInfo, PageObservation, TabInfo
+from otto.types import ElementInfo, PageObservation, TabInfo, read_elements
 
 log = logging.getLogger(__name__)
 _JS_DIR = Path(__file__).parent / "js"
@@ -466,7 +466,7 @@ class BrowserSession:
                 await asyncio.sleep(0.4 * (attempt + 1))
                 await self.settle(1500)
 
-        elements = [ElementInfo.model_validate(e) for e in raw.get("elements", [])]
+        elements = read_elements(raw.get("elements") or [])
         elements.sort(key=lambda e: (not e.in_viewport,))  # stable: on-screen first, DOM order kept
         tabs = [
             TabInfo(index=i, url=p.url, title=await _safe_title(p), active=p is page)
@@ -586,6 +586,8 @@ def _no_password_saving(profile: Path) -> None:
         prefs = {}
     prefs["credentials_enable_service"] = False
     prefs.setdefault("profile", {})["password_manager_enabled"] = False
-    prefs.setdefault("autofill", {}).update({"profile_enabled": False, "credit_card_enabled": False})
+    prefs.setdefault("autofill", {}).update(
+        {"profile_enabled": False, "credit_card_enabled": False}
+    )
     prefs_path.parent.mkdir(parents=True, exist_ok=True)
     prefs_path.write_text(json.dumps(prefs), encoding="utf-8")
