@@ -23,6 +23,10 @@ from otto.types import ElementInfo
 
 log = logging.getLogger(__name__)
 
+# Switched off by the page itself. (aria-disabled alone is only a claim: some sites still act on it.)
+GREYED_OUT = (
+    "el => !!el.closest('button:disabled, input:disabled, select:disabled, textarea:disabled')"
+)
 STALE_HINT = (
     "Element ids can change after the page updates; use an id from the latest element list."
 )
@@ -106,6 +110,14 @@ class ActionExecutor:
             )
 
         async def scroll_then_force() -> None:
+            # A greyed-out control ignores every click, and forcing one reports a success that
+            # never happened: a run went back and forth on a dead "Previous week" until it ran out.
+            if await loc.evaluate(GREYED_OUT):
+                raise ActionFailedError(
+                    f"{_label(info)} is greyed out, so nothing happened.",
+                    hint="It can't be used now: there may be nothing further that way, or something "
+                    "else on the page has to be filled in or chosen first.",
+                )
             await loc.scroll_into_view_if_needed(timeout=timeout)
             await loc.click(timeout=timeout, force=True)
 
