@@ -148,7 +148,6 @@ class BrowserSession:
         opts: dict[str, Any] = {
             "headless": s.headless,
             "slow_mo": s.slow_mo_ms,
-            "args": ["--disable-blink-features=AutomationControlled"],
         }
         channels = [s.browser_channel] if s.browser_channel else [None, "chrome", "msedge"]
         first: Exception | None = None
@@ -178,7 +177,6 @@ class BrowserSession:
         opts: dict[str, Any] = {
             "headless": s.headless,
             "slow_mo": s.slow_mo_ms,
-            "args": ["--disable-blink-features=AutomationControlled"],
             "viewport": {"width": s.viewport_width, "height": s.viewport_height},
             "locale": s.locale,
             "accept_downloads": True,
