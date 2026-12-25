@@ -63,6 +63,13 @@ async def _profile_released(profile: Path, wait_s: float = 5.0) -> bool:
             await asyncio.sleep(0.2)
 
 
+def _ways(channels: list[str | None]) -> list[tuple[str | None, bool]]:
+    """Each browser to try, with its sandbox. Playwright leaves the sandbox off unless told, and
+    this browser reads pages nobody has vetted: it is on, and off only where no browser on the
+    machine starts with it (a container run as root)."""
+    return [(c, True) for c in channels] + [(c, False) for c in channels]
+
+
 class BrowserSession:
     """Owns one browser context and tracks the active tab.
 
@@ -90,6 +97,7 @@ class BrowserSession:
         self._bot_checks: dict[str, int] = {}  # host -> how many times its bot check was seen
         self._background: set[asyncio.Future[None]] = set()  # strong refs so tasks aren't GC'd
         self.last_observation: PageObservation | None = None
+        self._theirs = False  # handed over to the user: see leave_open
 
     # ------------------------------------------------------------------ lifecycle
     async def __aenter__(self) -> BrowserSession:
@@ -97,7 +105,38 @@ class BrowserSession:
         return self
 
     async def __aexit__(self, *exc: object) -> None:
-        await self.close()
+        if not self._theirs:
+            await self.close()
+
+    async def leave_open(self) -> BrowserSession | None:
+        """Hand the window over to the user: it stays when the run ends, their own dialogs are
+        theirs to answer, and what runs behind it is put away once they close it. None when there
+        is no window to see, which is closed with the run as ever."""
+        if self.settings.headless or self._context is None or not self.pages:
+            return None
+        self._theirs = True
+        context = self._context
+        gone = asyncio.Event()
+
+        def closed(_: object = None) -> None:
+            if not self.pages:
+                gone.set()
+
+        context.on("close", lambda _: gone.set())
+        context.on("page", lambda page: page.on("close", closed))
+        for page in self.pages:
+            page.on("close", closed)
+
+        async def tidy() -> None:
+            await gone.wait()
+            await self.close()
+
+        self._spawn(tidy())
+        return self
+
+    @property
+    def open(self) -> bool:
+        return self._context is not None and bool(self.pages)
 
     async def _launch(self) -> Any:
         """Playwright's own Chromium, or an installed Chrome / Edge when that won't start.
@@ -109,19 +148,21 @@ class BrowserSession:
         opts: dict[str, Any] = {
             "headless": s.headless,
             "slow_mo": s.slow_mo_ms,
-            "args": ["--disable-blink-features=AutomationControlled"],
         }
         channels = [s.browser_channel] if s.browser_channel else [None, "chrome", "msedge"]
         first: Exception | None = None
-        for channel in channels:
+        for channel, sandbox in _ways(channels):
             try:
                 return await self._pw.chromium.launch(
-                    **opts, **({"channel": channel} if channel else {})
+                    chromium_sandbox=sandbox, **opts, **({"channel": channel} if channel else {})
                 )
             except PlaywrightError as exc:
                 first = first or exc
                 log.warning(
-                    "browser %s wouldn't start: %s", channel or "chromium", str(exc).splitlines()[0]
+                    "browser %s%s wouldn't start: %s",
+                    channel or "chromium",
+                    "" if sandbox else " without its sandbox",
+                    str(exc).splitlines()[0],
                 )
         assert first is not None
         raise first
@@ -136,16 +177,18 @@ class BrowserSession:
         opts: dict[str, Any] = {
             "headless": s.headless,
             "slow_mo": s.slow_mo_ms,
-            "args": ["--disable-blink-features=AutomationControlled"],
             "viewport": {"width": s.viewport_width, "height": s.viewport_height},
             "locale": s.locale,
             "accept_downloads": True,
         }
         channels = [s.browser_channel] if s.browser_channel else [None, "chrome", "msedge"]
-        for channel in channels:
+        for channel, sandbox in _ways(channels):
             try:
                 return await self._pw.chromium.launch_persistent_context(
-                    str(profile), **opts, **({"channel": channel} if channel else {})
+                    str(profile),
+                    chromium_sandbox=sandbox,
+                    **opts,
+                    **({"channel": channel} if channel else {}),
                 )
             except PlaywrightError as exc:
                 log.warning(
@@ -251,6 +294,8 @@ class BrowserSession:
         self._notices.append("A new tab opened and is now active.")
 
     def _on_dialog(self, dialog: Dialog) -> None:
+        if self._theirs:
+            return  # on their screen, for them
         # Alerts are acknowledged; confirm/prompt/beforeunload are dismissed (the safe answer).
         self._notices.append(f"Browser {dialog.type} dialog: {dialog.message[:200]!r} (handled).")
         self._spawn(dialog.accept() if dialog.type == "alert" else dialog.dismiss())
@@ -576,7 +621,8 @@ def check_profile_dir(profile: Path) -> None:
 
 
 def _no_password_saving(profile: Path) -> None:
-    """The browser never offers to save a password or a card in Otto's profile."""
+    """The browser never offers to save a password or a card in Otto's profile, nor to restore the
+    pages of a run that was cut short, over the page this one is on."""
     import json
 
     prefs_path = profile / "Default" / "Preferences"
@@ -585,7 +631,9 @@ def _no_password_saving(profile: Path) -> None:
     except (OSError, ValueError):
         prefs = {}
     prefs["credentials_enable_service"] = False
-    prefs.setdefault("profile", {})["password_manager_enabled"] = False
+    prefs.setdefault("profile", {}).update(
+        {"password_manager_enabled": False, "exit_type": "Normal", "exited_cleanly": True}
+    )
     prefs.setdefault("autofill", {}).update(
         {"profile_enabled": False, "credit_card_enabled": False}
     )

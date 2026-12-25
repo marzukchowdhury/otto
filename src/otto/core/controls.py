@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from typing import Any
 
 from otto.config import ConfirmPolicy
 from otto.types import AgentEvent
@@ -34,6 +35,10 @@ class RunControls:
         self.want_frames = False  # set by UIs that show a live view
         self.confirm_handler = confirm_handler
         self.ask_handler = ask_handler
+        # Asked with the run's result when it ends: True leaves the browser open for the user (a
+        # form filled in for them to check). It is then here, and whoever set this closes it.
+        self.leave_open: Callable[[Any], bool] | None = None
+        self.left_open: Any = None
         self._sinks: list[EventSink] = []
         self._running = asyncio.Event()
         self._running.set()

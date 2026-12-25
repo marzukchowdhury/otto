@@ -164,6 +164,8 @@ class Otto:
             await browser.overlay(
                 "status", "All done!" if result.success else "I stopped. See my summary."
             )
+            if self.controls.leave_open is not None and self.controls.leave_open(result):
+                self.controls.left_open = await browser.leave_open()
 
         self.store.finish_run(result)
         await ctx.emit("run_finished", result=result.model_dump(mode="json"))
